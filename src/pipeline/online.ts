@@ -16,7 +16,7 @@ import {
   type ModelCharacterRename,
 } from "./characters";
 import { groupChapters } from "./ingest";
-import { renderEpisode } from "./offline";
+import { buildOfflineAdaptation, renderEpisode } from "./offline";
 import {
   analysisCacheKey,
   emptyAnalysisCache,
@@ -47,6 +47,13 @@ import {
   type StructuredCaller,
 } from "./modelRouter";
 import { runTrustedFinalGate } from "./trustedFinalGate";
+import {
+  openingDirective,
+  readColdOpenCandidates,
+  selectColdOpen,
+} from "./hookLab";
+import { applySourceAnchorGate } from "./sourceAnchors";
+import { voiceCardPrompt, type VoiceCard } from "./voiceCard";
 
 export type { StructuredCaller } from "./modelRouter";
 
@@ -294,6 +301,19 @@ export function episodeTransportSchema() {
               type: "string",
               minLength: 1,
             },
+            sourceSpans: {
+              type: "array",
+              items: {
+                type: "object",
+                additionalProperties: false,
+                properties: {
+                  chapterId: { type: "string" },
+                  startParagraph: { type: "integer", minimum: 1 },
+                  endParagraph: { type: "integer", minimum: 1 },
+                },
+                required: ["chapterId", "startParagraph", "endParagraph"],
+              },
+            },
             dialogue: {
               type: "array",
               minItems: 1,
@@ -444,6 +464,84 @@ ${JSON.stringify(compactContexts)}
 
 export { RunCancelledError } from "./runLedger";
 
+function namesAreLocked(characters: CharacterProfile[]) {
+  return !characters.some(
+    (character) =>
+      !["model", "manual"].includes(character.nameSource || "") ||
+      !character.targetName.trim() ||
+      isGenericCharacterName(character.targetName),
+  );
+}
+
+const hookSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    candidates: {
+      type: "array",
+      minItems: 1,
+      maxItems: 3,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          id: { type: "string" },
+          visibleAction: { type: "string" },
+          spokenText: { type: "string" },
+          estimatedSeconds: { type: "number" },
+          dominantConflict: { type: "string" },
+          newInformation: stringArray,
+          visibleConflict: { type: "boolean" },
+        },
+        required: [
+          "id",
+          "visibleAction",
+          "spokenText",
+          "estimatedSeconds",
+          "dominantConflict",
+          "newInformation",
+          "visibleConflict",
+        ],
+      },
+    },
+  },
+  required: ["candidates"],
+};
+
+export async function runAdaptation(params: {
+  mode: "offline" | "online";
+  document: NovelDocument;
+  characters: CharacterProfile[];
+  options: AdaptationOptions;
+  promptAssets?: PromptAsset[];
+  analysisModelName?: string;
+  analysisCache?: AnalysisCache;
+  callStructured?: StructuredCaller;
+  confirmEstimate?: (estimate: {
+    requestCount: number;
+    episodeCount: number;
+    outputTokenLimit: number;
+    label: string;
+  }) => Promise<boolean> | boolean;
+  onCharacters?: (characters: CharacterProfile[]) => void;
+  onEpisodeCandidate?: (episode: Episode) => void;
+  onAnalysisCached?: (cache: AnalysisCache) => void | Promise<void>;
+  onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
+  voiceCard?: VoiceCard | null;
+  hookSelections?: Record<number, string | undefined>;
+  frozenEpisodeContent?: Record<number, string>;
+  onSideCandidate?: (episode: Episode) => void;
+}) {
+  if (params.mode === "offline") {
+    return buildOfflineAdaptation(params.document, params.characters, params.options);
+  }
+  if (!params.callStructured) throw new Error("缺少模型调用");
+  return runOnlinePipeline({
+    ...params,
+    callStructured: params.callStructured,
+  });
+}
+
 export async function runOnlinePipeline(params: {
   document: NovelDocument;
   characters: CharacterProfile[];
@@ -454,11 +552,18 @@ export async function runOnlinePipeline(params: {
   callStructured: StructuredCaller;
   confirmEstimate?: (estimate: {
     requestCount: number;
+    episodeCount: number;
+    outputTokenLimit: number;
     label: string;
   }) => Promise<boolean> | boolean;
   onCharacters?: (characters: CharacterProfile[]) => void;
   onEpisodeCandidate?: (episode: Episode) => void;
+  onAnalysisCached?: (cache: AnalysisCache) => void | Promise<void>;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
+  voiceCard?: VoiceCard | null;
+  hookSelections?: Record<number, string | undefined>;
+  frozenEpisodeContent?: Record<number, string>;
+  onSideCandidate?: (episode: Episode) => void;
 }): Promise<AdaptationResult & { runLedger: RunLedger; analysisCache: AnalysisCache }> {
   const {
     document,
@@ -469,7 +574,10 @@ export async function runOnlinePipeline(params: {
     confirmEstimate,
     onCharacters,
     onEpisodeCandidate,
+    onAnalysisCached,
     onPhase,
+    voiceCard,
+    hookSelections,
   } = params;
   const baseInstructions = promptContent(promptAssets, "base");
   const analysisPrompt = `${baseInstructions}\n${promptContent(promptAssets, "analysis")}`;
@@ -504,6 +612,7 @@ export async function runOnlinePipeline(params: {
     chapterGroupCount: analysisGroups.length,
     uncachedChapterGroups,
     episodeCount: options.episodeCount,
+    namesLocked: namesAreLocked(characters),
   });
   if (confirmEstimate && !(await confirmEstimate(estimate))) {
     throw new RunCancelledError();
@@ -564,6 +673,7 @@ export async function runOnlinePipeline(params: {
         },
       );
       analysisCache = writeAnalysisCache(analysisCache, key, analysis);
+      await onAnalysisCached?.(analysisCache);
       analyses.push(analysis);
       runLedger.entries.push({
         stage: "extract",
@@ -702,8 +812,27 @@ ${contractCheck.issues.join("；")}
       scenesPerEpisode: item.sceneCount,
     });
     const contract = contractFromOutline(item);
+    const hookRaw = await callModelStage<unknown>(callStructured, "episode_hook", {
+      instructions: `${baseInstructions}
+Return one to three cold opens for this episode. Each open must be a visible conflict that can be filmed. Do not repeat the previous episode's dominant conflict unless the open adds new information. Keep each open at or under 8 seconds.`,
+      input: `【本集契约】${JSON.stringify(contract)}
+【上一集主导冲突】${episodes.at(-1)?.contract?.dominantConflict || "无"}
+请给出 1 到 3 条冷开场。`,
+      name: `episode_${item.number}_hook`,
+      schema: hookSchema,
+    });
+    const chosenOpening = selectColdOpen(readColdOpenCandidates(hookRaw), {
+      previous: { dominantConflict: episodes.at(-1)?.contract?.dominantConflict },
+      selectedId: hookSelections?.[item.number],
+      skip: !hookSelections?.[item.number],
+    });
+    const openingLine = chosenOpening
+      ? openingDirective(chosenOpening)
+      : `采用分集契约里的开场：${item.openingHook}`;
     const episodeInstructions = `${baseInstructions}
 ${promptContent(promptAssets, "episode")}
+${voiceCardPrompt(voiceCard)}
+${openingLine}
 Use only these approved character names: ${resolvedCharacters.map((character) => character.targetName).join(", ")}.
 
 Hard production budget for this episode:
@@ -849,6 +978,13 @@ Dialogue and action must add meaningful information. Never pad length with repea
         passed: semanticAudit.passed,
         issues: semanticAudit.issues,
       },
+      chosenOpening: chosenOpening
+        ? {
+            id: chosenOpening.id,
+            visibleAction: chosenOpening.visibleAction,
+            spokenText: chosenOpening.spokenText,
+          }
+        : undefined,
       scenes: generated.scenes.map((scene, sceneIndex) => ({
         ...scene,
         id: `episode-${item.number}-scene-${sceneIndex + 1}`,
@@ -873,7 +1009,18 @@ Dialogue and action must add meaningful information. Never pad length with repea
     storyBible,
     callStructured,
     onPhase,
+    frozenContent: params.frozenEpisodeContent,
+    onSideCandidate: params.onSideCandidate,
   });
+  if (trustedResult.quality.gate) {
+    trustedResult.quality.gate = applySourceAnchorGate(
+      trustedResult.quality.gate,
+      trustedResult.episodes,
+    );
+    if (trustedResult.quality.gate?.status === "needs_review") {
+      trustedResult.quality.passed = false;
+    }
+  }
   return {
     logline: outline.logline,
     genre: outline.genre,

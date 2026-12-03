@@ -55,12 +55,19 @@ export interface DialogueLine {
   text: string;
 }
 
+export interface SourceSpan {
+  chapterId: string;
+  startParagraph: number;
+  endParagraph: number;
+}
+
 export interface ScriptScene {
   id: string;
   heading: string;
   location: string;
   action: string;
   dialogue: DialogueLine[];
+  sourceSpans?: SourceSpan[];
 }
 
 export interface CanonicalCharacter {
@@ -152,6 +159,11 @@ export interface Episode {
   semanticAudit?: EpisodeSemanticAudit;
   scenes: ScriptScene[];
   content: string;
+  chosenOpening?: {
+    id: string;
+    visibleAction: string;
+    spokenText: string;
+  };
 }
 
 export interface QualityMetric {
@@ -248,6 +260,15 @@ export interface StoryboardShot {
   productionNotes: string;
   keyframePath?: string;
   narrationPath?: string;
+  lookIds?: string[];
+  locationId?: string;
+  propIds?: string[];
+  firstFrameFrom?: "none" | "lastFrame";
+  previewPath?: string;
+  previewStatus?: "missing" | "candidate" | "accepted" | "stale";
+  videoPath?: string;
+  videoStatus?: "missing" | "candidate" | "accepted" | "stale";
+  videoJobId?: string;
 }
 
 export interface EpisodeStoryboard {
@@ -399,4 +420,7 @@ export interface StoredProject {
   creativeWorkspace?: CreativeWorkspace;
   phase: PipelinePhase;
   updatedAt: string;
+  previousVolumeSnapshotId?: string;
+  voiceCard?: { text: string; visibleToModel: boolean };
+  episodeReviews?: Record<string, "draft" | "author_accepted" | "doctor_noted" | "producer_approved">;
 }

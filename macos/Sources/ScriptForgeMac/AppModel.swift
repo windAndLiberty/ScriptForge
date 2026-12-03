@@ -95,7 +95,15 @@ final class AppModel: ObservableObject {
     }
 
     private func loadAPIKeyForUserInitiatedAction() -> String {
-        let key = apiKeyLoader()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let legacy = modelSettings.textEnvName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (apiKeyLoader()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            : ""
+        let key = EnvCredentials.resolve(
+            modality: .text,
+            envName: modelSettings.textEnvName,
+            environment: ProcessInfo.processInfo.environment,
+            legacy: legacy
+        ) ?? ""
         updateAPIKeyAvailability(!key.isEmpty)
         return key
     }
@@ -1096,8 +1104,17 @@ final class AppModel: ObservableObject {
         var updated = settings
         updated.consentedEndpointHost = consentGranted ? updated.endpointHost : ""
         do {
+            if EnvCredentials.validate(name: updated.textEnvName) == nil
+                || EnvCredentials.validate(name: updated.imageEnvName) == nil
+                || EnvCredentials.validate(name: updated.speechEnvName) == nil
+                || EnvCredentials.validate(name: updated.videoEnvName) == nil {
+                throw PipelineError.invalidEnvName
+            }
             let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
+            if updated.textEnvName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !trimmed.isEmpty,
+               !trimmed.hasPrefix("sk-"),
+               trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
                 try apiKeySaver(trimmed)
                 updateAPIKeyAvailability(true)
             }

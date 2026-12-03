@@ -1,4 +1,5 @@
 import type { Episode } from "../domain";
+import { outputTokenLimitForStage } from "./modelRouter";
 import { buildEpisodeAuditWindows } from "./qualityGate";
 
 export type LedgerStage =
@@ -31,6 +32,8 @@ export interface RunEstimate {
   episodeCount: number;
   windowCount: number;
   requestCount: number;
+  outputTokenLimit: number;
+  namesLocked: boolean;
   label: "估算，按请求上限，不是账单";
 }
 
@@ -85,24 +88,74 @@ export function estimateOnlineRequests(input: {
   chapterGroupCount: number;
   uncachedChapterGroups: number;
   episodeCount: number;
+  namesLocked?: boolean;
 }): RunEstimate {
   const episodeCount = Math.max(0, Math.floor(input.episodeCount));
+  const uncachedChapterGroups = Math.max(0, Math.floor(input.uncachedChapterGroups));
+  const namesLocked = input.namesLocked !== false;
   const episodes = Array.from({ length: episodeCount }, (_, index) => ({
     number: index + 1,
   })) as Episode[];
   const windowCount = buildEpisodeAuditWindows(episodes).length;
+  const naming = namesLocked ? 0 : 1;
+  const tail = episodeCount > 0 ? episodeCount * 2 + windowCount : 0;
   const requestCount =
-    Math.max(0, input.uncachedChapterGroups) +
+    naming +
+    uncachedChapterGroups +
     2 +
     2 +
-    episodeCount * 3 +
-    windowCount;
+    episodeCount +
+    episodeCount * 6 +
+    windowCount +
+    tail;
+  const draftCycle =
+    outputTokenLimitForStage("episode_draft") +
+    outputTokenLimitForStage("episode_semantic_audit") +
+    outputTokenLimitForStage("episode_repair") +
+    outputTokenLimitForStage("episode_semantic_audit") +
+    outputTokenLimitForStage("episode_repair") +
+    outputTokenLimitForStage("episode_semantic_audit");
+  const outputTokenLimit =
+    naming * outputTokenLimitForStage("character_naming") +
+    uncachedChapterGroups * outputTokenLimitForStage("chapter_analysis") +
+    2 * outputTokenLimitForStage("story_bible") +
+    2 * outputTokenLimitForStage("episode_outline") +
+    episodeCount * outputTokenLimitForStage("episode_hook") +
+    episodeCount * draftCycle +
+    windowCount * outputTokenLimitForStage("series_quality_audit") +
+    (episodeCount > 0
+      ? episodeCount *
+          (outputTokenLimitForStage("series_quality_repair") +
+            outputTokenLimitForStage("episode_semantic_audit")) +
+        windowCount * outputTokenLimitForStage("series_quality_audit")
+      : 0);
   return {
     chapterGroupCount: input.chapterGroupCount,
-    uncachedChapterGroups: input.uncachedChapterGroups,
+    uncachedChapterGroups,
     episodeCount,
     windowCount,
     requestCount,
+    outputTokenLimit,
+    namesLocked,
     label: "估算，按请求上限，不是账单",
   };
+}
+
+export function providerUsageNote(
+  entries: Array<{ outputTokens: number | null; requestCount: number; cacheHit?: boolean }>,
+) {
+  const missing = entries.some(
+    (entry) => entry.requestCount > 0 && !entry.cacheHit && entry.outputTokens == null,
+  );
+  return missing ? "供应商未返回用量" : "";
+}
+
+export function sumLedgerRequests(entries: Array<{ requestCount: number }>) {
+  return entries.reduce((total, entry) => total + entry.requestCount, 0);
+}
+
+export function projectPhaseAfterRunError(error: unknown): "failed" | "unchanged" {
+  if (error instanceof RunCancelledError) return "unchanged";
+  if (error instanceof Error && error.name === "RunCancelledError") return "unchanged";
+  return "failed";
 }

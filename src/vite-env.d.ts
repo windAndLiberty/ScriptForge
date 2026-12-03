@@ -17,6 +17,17 @@ interface ModelSettings {
   hasApiKey: boolean;
   hasFlashModel: boolean;
   apiKeyHint: string;
+  textEnvName?: string;
+  imageEnvName?: string;
+  speechEnvName?: string;
+  videoEnvName?: string;
+  videoModel?: string;
+  videoBaseUrl?: string;
+  textEnvStatus?: "已设置" | "未设置";
+  imageEnvStatus?: "已设置" | "未设置";
+  speechEnvStatus?: "已设置" | "未设置";
+  videoEnvStatus?: "已设置" | "未设置";
+  licensed?: boolean;
 }
 
 interface DesktopAPI {
@@ -46,7 +57,12 @@ interface DesktopAPI {
   readProjectText: (payload: { projectId: string; relativePath: string }) => Promise<string>;
   getSettings: () => Promise<ModelSettings>;
   updateSettings: (
-    payload: Partial<ModelSettings> & { apiKey?: string; clearApiKey?: boolean; confirmEndpoint?: boolean },
+    payload: Partial<ModelSettings> & {
+      apiKey?: string;
+      clearApiKey?: boolean;
+      confirmEndpoint?: boolean;
+      licenseCode?: string;
+    },
   ) => Promise<ModelSettings>;
   callStructured: <T>(payload: {
     instructions: string;
@@ -55,8 +71,15 @@ interface DesktopAPI {
     schema: Record<string, unknown>;
     route?: "primary" | "flash";
   }) => Promise<T>;
-  generateImage: (payload: { projectId: string; episodeId: string; shotId: string; prompt: string }) => Promise<string>;
+  generateImage: (payload: { projectId: string; episodeId: string; shotId: string; prompt: string; size?: string }) => Promise<string>;
   synthesizeSpeech: (payload: { projectId: string; episodeId: string; shotId: string; text: string }) => Promise<string>;
+  createVideoJob: (payload: {
+    prompt: string;
+    durationSeconds: number;
+    aspectRatio: string;
+    createPath?: string;
+  }) => Promise<{ id: string; status: string }>;
+  readVideoJob: (payload: { id: string; statusPath?: string }) => Promise<{ id: string; status: string; error?: string }>;
   readProjectMedia: (payload: { projectId: string; relativePath: string }) => Promise<string>;
   getVersion: () => Promise<string>;
 }

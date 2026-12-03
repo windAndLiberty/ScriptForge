@@ -19,6 +19,12 @@ const {
   responsesTextFormat,
   schemaInstructions,
 } = require("./llm-compat.cjs");
+const {
+  SHIPPING_LICENSE_BYPASS,
+  modalityRequest,
+  publicCredentialView,
+  validateEnvVarName,
+} = require("./credential-policy.cjs");
 
 let mainWindow;
 let projectStore;
@@ -63,6 +69,10 @@ function settingsPath() {
   return path.join(app.getPath("userData"), "model-settings.json");
 }
 
+function licensePath() {
+  return path.join(app.getPath("userData"), "license.bin");
+}
+
 const defaultSettings = {
   provider: "openai",
   protocol: "responses",
@@ -78,6 +88,18 @@ const defaultSettings = {
   sendReasoning: true,
   reasoningEffort: "low",
   apiKeyEncrypted: "",
+  textEnvName: "",
+  imageEnvName: "",
+  speechEnvName: "",
+  videoEnvName: "",
+  videoModel: "",
+  videoBaseUrl: "",
+  videoConsentedHost: "",
+  videoCreatePath: "videos",
+  videoStatusPath: "videos",
+  videoResultPath: "videos",
+  videoIdField: "id",
+  videoStatusField: "status",
 };
 
 async function readSettingsRaw() {
@@ -98,14 +120,69 @@ function decryptApiKey(settings) {
   }
 }
 
-function publicSettings(settings) {
-  const apiKey = decryptApiKey(settings);
+async function readLicenseFlag() {
+  if (SHIPPING_LICENSE_BYPASS) return true;
+  try {
+    const raw = await fs.readFile(licensePath(), "utf8");
+    if (!raw || !safeStorage.isEncryptionAvailable()) return false;
+    return Boolean(safeStorage.decryptString(Buffer.from(raw, "base64")));
+  } catch {
+    return false;
+  }
+}
+
+async function publicSettings(settings) {
+  const textEnvName = String(settings.textEnvName || "").trim();
+  const legacy = textEnvName ? "" : decryptApiKey(settings);
+  const licensed = await readLicenseFlag();
+  const view = publicCredentialView({
+    settings,
+    env: process.env,
+    legacyKey: legacy,
+    licensed,
+  });
   const { apiKeyEncrypted: _discarded, ...rest } = settings;
   return {
     ...rest,
-    hasApiKey: Boolean(apiKey),
+    ...view,
+    hasApiKey: view.textEnvStatus === "已设置" || settings.authMode === "none",
     hasFlashModel: Boolean(String(settings.flashModel || "").trim()),
-    apiKeyHint: apiKey ? `•••• ${apiKey.slice(-4)}` : "",
+    apiKeyHint: "",
+    licensed,
+  };
+}
+
+async function authorizeModality(modality) {
+  const settings = await readSettingsRaw();
+  const textEnvName = String(settings.textEnvName || "").trim();
+  const legacy = textEnvName ? "" : decryptApiKey(settings);
+  const decision = modalityRequest({
+    licensed: await readLicenseFlag(),
+    modality,
+    settings: {
+      textEnvName: settings.textEnvName,
+      imageEnvName: settings.imageEnvName,
+      speechEnvName: settings.speechEnvName,
+      videoEnvName: settings.videoEnvName,
+      textModel: settings.model,
+      imageModel: settings.imageModel,
+      speechModel: settings.speechModel,
+      videoModel: settings.videoModel,
+    },
+    env: process.env,
+    legacyKey: legacy,
+  });
+  if (!decision.requestCount) {
+    throw new Error(
+      decision.error ||
+        (decision.reason === "unlicensed"
+          ? "未激活，不能开始生成"
+          : "未发送请求"),
+    );
+  }
+  return {
+    settings,
+    secret: decision.source === "legacy" ? legacy : process.env[decision.envName] || "",
   };
 }
 
@@ -129,17 +206,17 @@ function modelForPayload(settings, payload) {
   return settings.model;
 }
 
-function requestHeaders(settings) {
-  return authHeaders(settings.authMode, decryptApiKey(settings));
+function requestHeaders(settings, secret) {
+  return authHeaders(settings.authMode, secret);
 }
 
 async function callResponsesApi(payload) {
-  const settings = await readSettingsRaw();
+  const { settings, secret } = await authorizeModality("text");
   const model = modelForPayload(settings, payload);
 
   const baseUrl = confirmedBaseUrl(settings);
   const endpoint = appendApiPath(baseUrl, "responses");
-  const headers = requestHeaders(settings);
+  const headers = requestHeaders(settings, secret);
   const outputMode = normalizeStructuredOutputMode(settings.structuredOutput);
   const textFormat = responsesTextFormat(outputMode, payload);
   const primaryBody = {
@@ -184,12 +261,12 @@ async function callResponsesApi(payload) {
 }
 
 async function callChatApi(payload) {
-  const settings = await readSettingsRaw();
+  const { settings, secret } = await authorizeModality("text");
   const model = modelForPayload(settings, payload);
 
   const baseUrl = confirmedBaseUrl(settings);
   const endpoint = appendApiPath(baseUrl, "chat/completions");
-  const headers = requestHeaders(settings);
+  const headers = requestHeaders(settings, secret);
   return requestChatStructured({
     fetchImpl: fetch,
     endpoint,
@@ -285,21 +362,50 @@ app.whenReady().then(() => {
       imageModel: payload.imageModel ?? current.imageModel,
       speechModel: payload.speechModel ?? current.speechModel,
       speechVoice: payload.speechVoice ?? current.speechVoice,
+      videoModel: payload.videoModel ?? current.videoModel,
+      videoBaseUrl: payload.videoBaseUrl ?? current.videoBaseUrl,
+      videoCreatePath: payload.videoCreatePath ?? current.videoCreatePath,
+      videoStatusPath: payload.videoStatusPath ?? current.videoStatusPath,
+      videoResultPath: payload.videoResultPath ?? current.videoResultPath,
+      videoIdField: payload.videoIdField ?? current.videoIdField,
+      videoStatusField: payload.videoStatusField ?? current.videoStatusField,
       consentedEndpointHost: payload.confirmEndpoint
         ? endpointHost
         : current.consentedEndpointHost,
       sendReasoning: payload.sendReasoning ?? current.sendReasoning,
       reasoningEffort: payload.reasoningEffort ?? current.reasoningEffort,
     };
+    for (const field of ["textEnvName", "imageEnvName", "speechEnvName", "videoEnvName"]) {
+      if (typeof payload[field] !== "string") continue;
+      const checked = validateEnvVarName(payload[field]);
+      if (!checked.ok) {
+        throw new Error(checked.reason === "secret" ? "只保存环境变量名，不保存密钥" : "环境变量名不合法");
+      }
+      next[field] = checked.name;
+    }
     if (payload.clearApiKey) next.apiKeyEncrypted = "";
     if (typeof payload.apiKey === "string" && payload.apiKey.trim()) {
-      if (!safeStorage.isEncryptionAvailable()) {
-        throw new Error("This system cannot securely encrypt the API key.");
-      }
-      next.apiKeyEncrypted = safeStorage
-        .encryptString(payload.apiKey.trim())
-        .toString("base64");
+      const checked = validateEnvVarName(payload.apiKey);
+      if (!checked.ok) throw new Error("只保存环境变量名，不保存密钥");
     }
+    if (typeof payload.licenseCode === "string" && payload.licenseCode.trim()) {
+      if (!safeStorage.isEncryptionAvailable()) {
+        throw new Error("此系统无法把激活码写入安全存储");
+      }
+      await fs.mkdir(path.dirname(licensePath()), { recursive: true });
+      await fs.writeFile(
+        licensePath(),
+        safeStorage.encryptString(payload.licenseCode.trim()).toString("base64"),
+        "utf8",
+      );
+    }
+    const videoHost = String(next.videoBaseUrl || "").trim()
+      ? new URL(normalizeApiRoot(next.videoBaseUrl)).host
+      : "";
+    if (videoHost && videoHost !== next.consentedEndpointHost && !payload.confirmEndpoint) {
+      throw new Error(`Confirm that selected project context may be sent to ${videoHost}.`);
+    }
+    if (payload.confirmEndpoint && videoHost) next.videoConsentedHost = videoHost;
     await fs.mkdir(path.dirname(settingsPath()), { recursive: true });
     await fs.writeFile(settingsPath(), JSON.stringify(next, null, 2), "utf8");
     return publicSettings(next);
@@ -313,10 +419,9 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("media:image", async (_event, payload) => {
-    const settings = await readSettingsRaw();
-    if (!String(settings.imageModel || "").trim()) throw new Error("Configure an image model first.");
+    const { settings, secret } = await authorizeModality("image");
     const endpoint = appendApiPath(confirmedBaseUrl(settings), "images/generations");
-    const response = await fetch(endpoint, { method: "POST", headers: requestHeaders(settings), body: JSON.stringify({ model: settings.imageModel, prompt: payload.prompt, size: "1024x1536", response_format: "b64_json" }) });
+    const response = await fetch(endpoint, { method: "POST", headers: requestHeaders(settings, secret), body: JSON.stringify({ model: settings.imageModel, prompt: payload.prompt, size: payload.size || "1024x1536", response_format: "b64_json" }) });
     const data = await readResponseData(response);
     if (!response.ok) throw new Error(apiErrorMessage(data, response.status));
     let content;
@@ -331,10 +436,9 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("media:speech", async (_event, payload) => {
-    const settings = await readSettingsRaw();
-    if (!String(settings.speechModel || "").trim()) throw new Error("Configure a speech model first.");
+    const { settings, secret } = await authorizeModality("speech");
     const endpoint = appendApiPath(confirmedBaseUrl(settings), "audio/speech");
-    const response = await fetch(endpoint, { method: "POST", headers: requestHeaders(settings), body: JSON.stringify({ model: settings.speechModel, voice: settings.speechVoice || "alloy", input: payload.text, format: "mp3" }) });
+    const response = await fetch(endpoint, { method: "POST", headers: requestHeaders(settings, secret), body: JSON.stringify({ model: settings.speechModel, voice: settings.speechVoice || "alloy", input: payload.text, format: "mp3" }) });
     if (!response.ok) {
       const data = await readResponseData(response);
       throw new Error(apiErrorMessage(data, response.status));
@@ -342,6 +446,52 @@ app.whenReady().then(() => {
     const content = Buffer.from(await response.arrayBuffer());
     if (!content.length) throw new Error("The speech model returned no audio data.");
     return projectStore.writeBinary(payload.projectId, `media/${payload.episodeId}`, `${payload.shotId}-voice`, "mp3", content);
+  });
+
+  ipcMain.handle("media:video-job", async (_event, payload) => {
+    const { settings, secret } = await authorizeModality("video");
+    const base = String(settings.videoBaseUrl || "").trim()
+      ? normalizeApiRoot(settings.videoBaseUrl)
+      : confirmedBaseUrl(settings);
+    const host = new URL(base).host;
+    if (host !== settings.consentedEndpointHost && host !== settings.videoConsentedHost) {
+      throw new Error(`Open Model & Preferences and confirm that selected project context may be sent to ${host}.`);
+    }
+    const createPath = String(payload.createPath || settings.videoCreatePath || "").replace(/^\/+/, "");
+    if (!createPath) throw new Error("填写视频创建路径后再发送");
+    const endpoint = appendApiPath(base, createPath);
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: requestHeaders(settings, secret),
+      body: JSON.stringify({
+        model: settings.videoModel,
+        prompt: payload.prompt,
+        durationSeconds: payload.durationSeconds,
+        aspectRatio: payload.aspectRatio,
+      }),
+    });
+    const data = await readResponseData(response);
+    if (!response.ok) throw new Error(apiErrorMessage(data, response.status));
+    const id = data?.[settings.videoIdField || "id"];
+    if (!id) throw new Error("视频创建没有返回 id");
+    return { id, status: data?.[settings.videoStatusField || "status"] || "queued" };
+  });
+
+  ipcMain.handle("media:video-status", async (_event, payload) => {
+    const { settings, secret } = await authorizeModality("video");
+    const base = String(settings.videoBaseUrl || "").trim()
+      ? normalizeApiRoot(settings.videoBaseUrl)
+      : confirmedBaseUrl(settings);
+    const statusPath = String(payload.statusPath || settings.videoStatusPath || "").replace(/^\/+/, "");
+    const endpoint = appendApiPath(base, `${statusPath}/${encodeURIComponent(payload.id)}`);
+    const response = await fetch(endpoint, { headers: requestHeaders(settings, secret) });
+    const data = await readResponseData(response);
+    if (!response.ok) throw new Error(apiErrorMessage(data, response.status));
+    const status = data?.[settings.videoStatusField || "status"];
+    if (!["queued", "running", "succeeded", "failed"].includes(status)) {
+      throw new Error("视频状态无法识别");
+    }
+    return { id: payload.id, status, error: data?.error };
   });
 
   ipcMain.handle("media:read", async (_event, payload) => {

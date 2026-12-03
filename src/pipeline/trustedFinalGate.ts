@@ -199,6 +199,8 @@ export async function runTrustedFinalGate(params: {
   storyBible: StoryBible;
   callStructured: StructuredCaller;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
+  frozenContent?: Record<number, string>;
+  onSideCandidate?: (episode: Episode) => void;
 }) {
   const {
     characters,
@@ -207,6 +209,8 @@ export async function runTrustedFinalGate(params: {
     callStructured,
     onPhase,
   } = params;
+  const frozenContent = params.frozenContent || {};
+  const onSideCandidate = params.onSideCandidate;
   let episodes = params.episodes.map((episode) => structuredClone(episode));
   const trace: QualityGateTraceStep[] = [];
   const preliminaryQuality = evaluateScript(
@@ -372,10 +376,15 @@ The repaired episode must still meet runtime, dialogue-density, speaking-charact
       candidateCompleteness.passed &&
       candidateAudit.passed &&
       candidateComposite >= currentComposite - 2;
-    if (accepted) {
+    const frozen = frozenContent[episodeNumber];
+    const authorAccepted = typeof frozen === "string";
+    if (accepted && !authorAccepted) {
       episodes[episodeIndex] = candidate;
       acceptedRepairs += 1;
+    } else if (authorAccepted) {
+      episodes[episodeIndex] = { ...currentEpisode, content: frozen };
     }
+    if (!accepted || authorAccepted) onSideCandidate?.(candidate);
     trace.push({
       id: `repair-episode-${episodeNumber}`,
       stage: "targeted_repair",

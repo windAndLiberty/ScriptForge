@@ -281,7 +281,7 @@ struct CreativeWorkspaceView: View {
                         statusBadge(run.status)
                     }
                     if !run.modelNames.isEmpty {
-                        Text("Pro: \(run.modelNames[.primary] ?? "—") · Flash: \(run.modelNames[.flash] ?? "—") · \(run.endpointHost ?? "local")")
+                        Text("\(run.endpointHost ?? "local")")
                             .scaledFont(size: 9, design: .monospaced)
                             .foregroundStyle(Color.secondaryText)
                     }

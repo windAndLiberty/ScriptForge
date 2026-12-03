@@ -21,6 +21,8 @@ contextBridge.exposeInMainWorld("desktopAPI", {
   callStructured: (payload) => ipcRenderer.invoke("llm:structured", payload),
   generateImage: (payload) => ipcRenderer.invoke("media:image", payload),
   synthesizeSpeech: (payload) => ipcRenderer.invoke("media:speech", payload),
+  createVideoJob: (payload) => ipcRenderer.invoke("media:video-job", payload),
+  readVideoJob: (payload) => ipcRenderer.invoke("media:video-status", payload),
   readProjectMedia: (payload) => ipcRenderer.invoke("media:read", payload),
   getVersion: () => ipcRenderer.invoke("app:version"),
 });

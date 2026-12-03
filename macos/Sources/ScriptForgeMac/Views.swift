@@ -1776,8 +1776,8 @@ private struct SettingsView: View {
 
                 Toggle(localization.text("启用在线双模型管线"), isOn: $settings.useOnline)
                 settingField("API Base URL") { TextField("https://api.openai.com/v1", text: $settings.baseURL) }
-                settingField("创作模型（Pro）") { TextField("gpt-5.6-sol", text: $settings.primaryModel) }
-                settingField("高速模型（Flash）") { TextField("gpt-5.6-terra", text: $settings.flashModel) }
+                settingField("创作模型") { TextField("gpt-5.6-sol", text: $settings.primaryModel) }
+                settingField("高速模型") { TextField("gpt-5.6-terra", text: $settings.flashModel) }
                 settingField("图片模型（可选）") { TextField(localization.text("例如 gpt-image-1"), text: $settings.imageModel) }
                 settingField("语音模型（可选）") { TextField(localization.text("例如 gpt-4o-mini-tts"), text: $settings.speechModel) }
                 settingField("配音音色") { TextField("alloy", text: $settings.speechVoice) }
@@ -1786,9 +1786,10 @@ private struct SettingsView: View {
                         ForEach(["none", "low", "medium", "high"], id: \.self) { Text($0).tag($0) }
                     }.labelsHidden()
                 }
-                settingField("API Key") {
-                    SecureField(model.hasAPIKey ? "•••••••• (saved)" : "sk-…", text: $apiKey)
-                }
+                settingField("文本密钥环境变量名") { TextField("SCRIPTFORGE_TEXT_API_KEY", text: $settings.textEnvName) }
+                settingField("图片密钥环境变量名") { TextField("", text: $settings.imageEnvName) }
+                settingField("语音密钥环境变量名") { TextField("", text: $settings.speechEnvName) }
+                settingField("视频密钥环境变量名") { TextField("", text: $settings.videoEnvName) }
                 Toggle(localization.text("同意发送到当前端点"), isOn: $consentGranted)
                 Text(localization.text("在线改编与可选多媒体生成只发送到上方域名。图片和语音模型留空即禁用；密钥仅保存在 macOS Keychain。"))
                     .scaledFont(size: 11)

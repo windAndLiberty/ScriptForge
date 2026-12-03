@@ -8,10 +8,13 @@ import {
   analysisCacheKey,
   emptyAnalysisCache,
   estimateOnlineRequests,
+  projectPhaseAfterRunError,
+  providerUsageNote,
   readAnalysisCache,
   RunCancelledError,
   writeAnalysisCache,
 } from "./runLedger";
+import { runAdaptation } from "./online";
 import { routeForStage } from "./modelRouter";
 import { runOnlinePipeline } from "./online";
 import type {
@@ -27,8 +30,22 @@ describe("在线运行账本", () => {
       uncachedChapterGroups: 3,
       episodeCount: 4,
     });
-    expect(estimate.requestCount).toBe(20);
+    expect(estimate.requestCount).toBe(45);
+    expect(estimate.windowCount).toBe(1);
+    expect(estimate.outputTokenLimit).toBe(266240);
+    expect(estimate.namesLocked).toBe(true);
     expect(estimate.label).toBe("估算，按请求上限，不是账单");
+  });
+
+  it("未锁定姓名时请求上限再加一次命名", () => {
+    const estimate = estimateOnlineRequests({
+      chapterGroupCount: 3,
+      uncachedChapterGroups: 3,
+      episodeCount: 4,
+      namesLocked: false,
+    });
+    expect(estimate.requestCount).toBe(46);
+    expect(estimate.outputTokenLimit).toBe(270336);
   });
 
   it("已缓存的章节分组不计入抽取请求", () => {
@@ -37,7 +54,7 @@ describe("在线运行账本", () => {
       uncachedChapterGroups: 1,
       episodeCount: 4,
     });
-    expect(estimate.requestCount).toBe(18);
+    expect(estimate.requestCount).toBe(43);
   });
 
   it("五集产生两个终审窗口", () => {
@@ -47,7 +64,17 @@ describe("在线运行账本", () => {
       episodeCount: 5,
     });
     expect(estimate.windowCount).toBe(2);
-    expect(estimate.requestCount).toBe(1 + 4 + 15 + 2);
+    expect(estimate.requestCount).toBe(54);
+  });
+
+  it("供应商没返回用量时给出说明，取消不把项目标成失败", () => {
+    expect(
+      providerUsageNote([
+        { outputTokens: null, requestCount: 1, cacheHit: false },
+      ]),
+    ).toBe("供应商未返回用量");
+    expect(projectPhaseAfterRunError(new RunCancelledError())).toBe("unchanged");
+    expect(projectPhaseAfterRunError(new Error("生成失败"))).toBe("failed");
   });
 
   it("缓存键随原文、提示词版本和模型名变化", async () => {
@@ -299,6 +326,94 @@ describe("在线管线的账本和候选", () => {
     });
     expect(seen[0]).toBe(1);
     expect(seen).toContain(2);
+  });
+
+  it("抽取成功一组后立即交出缓存，后续失败仍留下这一组", async () => {
+    const snapshots: number[] = [];
+    const chapters = [1, 2, 3, 4].map((index) => ({
+      id: `chapter-${index}`,
+      index,
+      title: `第${index}章`,
+      content: `第${index}章正文`,
+      charCount: 6,
+    }));
+    await expect(
+      runOnlinePipeline({
+        document: { ...document, chapters },
+        characters,
+        options,
+        analysisModelName: "flash-a",
+        callStructured: async <T,>(payload: { name: string }): Promise<T> => {
+          if (payload.name !== "chapter_analysis") throw new Error("不应继续");
+          if (snapshots.length >= 1) throw new Error("第二组失败");
+          return {
+            summary: "一组事实",
+            facts: ["事实"],
+            keyEvents: ["事件"],
+            emotionalBeats: ["情绪"],
+            productionNotes: ["提示"],
+          } as T;
+        },
+        confirmEstimate: async () => true,
+        onAnalysisCached: (cache) => {
+          snapshots.push(Object.keys(cache.entries).length);
+        },
+      }),
+    ).rejects.toThrow("第二组失败");
+    expect(snapshots).toEqual([1]);
+  });
+
+  it("起草提示词采用选出的冷开场", async () => {
+    const drafts: string[] = [];
+    await runOnlinePipeline({
+      document,
+      characters,
+      options: { ...options, episodeCount: 1 },
+      analysisModelName: "flash-a",
+      confirmEstimate: async () => true,
+      callStructured: async <T,>(payload: { name: string; instructions: string }): Promise<T> => {
+        if (payload.name === "episode_1_hook") {
+          return {
+            candidates: [
+              {
+                id: "open-a",
+                visibleAction: "剑锋抵住喉咙",
+                spokenText: "你是谁",
+                estimatedSeconds: 5,
+                dominantConflict: "验印",
+                newInformation: ["剑已出鞘"],
+                visibleConflict: true,
+              },
+            ],
+          } as T;
+        }
+        if (payload.name === "episode_1") drafts.push(payload.instructions);
+        return caller([])(payload);
+      },
+    });
+    expect(drafts[0]).toContain("剑锋抵住喉咙");
+  });
+
+  it("离线路径不确认也不调用模型", async () => {
+    let confirmed = false;
+    let calls = 0;
+    const result = await runAdaptation({
+      mode: "offline",
+      document,
+      characters,
+      options,
+      confirmEstimate: async () => {
+        confirmed = true;
+        return true;
+      },
+      callStructured: async () => {
+        calls += 1;
+        throw new Error("不应调用模型");
+      },
+    });
+    expect(confirmed).toBe(false);
+    expect(calls).toBe(0);
+    expect(result.episodes.length).toBeGreaterThan(0);
   });
 
   it("相同原文第二次抽取不再请求章节分析", async () => {
