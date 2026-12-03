@@ -331,7 +331,7 @@ export function episodeTransportSchema() {
               },
             },
           },
-          required: ["heading", "location", "action", "dialogue"],
+          required: ["heading", "location", "action", "dialogue", "sourceSpans"],
         },
       },
     },
@@ -524,7 +524,7 @@ export async function runAdaptation(params: {
     label: string;
   }) => Promise<boolean> | boolean;
   onCharacters?: (characters: CharacterProfile[]) => void;
-  onEpisodeCandidate?: (episode: Episode) => void;
+  onEpisodeCandidate?: (episode: Episode) => void | Promise<void>;
   onAnalysisCached?: (cache: AnalysisCache) => void | Promise<void>;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
   voiceCard?: VoiceCard | null;
@@ -557,7 +557,7 @@ export async function runOnlinePipeline(params: {
     label: string;
   }) => Promise<boolean> | boolean;
   onCharacters?: (characters: CharacterProfile[]) => void;
-  onEpisodeCandidate?: (episode: Episode) => void;
+  onEpisodeCandidate?: (episode: Episode) => void | Promise<void>;
   onAnalysisCached?: (cache: AnalysisCache) => void | Promise<void>;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
   voiceCard?: VoiceCard | null;
@@ -844,6 +844,7 @@ Hard production budget for this episode:
 6. The opening hook must be the first shootable action or line, and the ending hook must be the final shootable action or line. Do not add out-of-scene labels for cold open, reversal, or cliffhanger.
 7. Dramatize only the 3–5 most important source facts and leave the rest for later episodes; never compress an entire chapter into a plot summary.
 8. Advance only the contract's dominantConflict. newInformation must appear on screen or in dialogue, and entryState must visibly change into exitState.
+9. Every scene must include sourceSpans. Each span names a supplied chapterId and the 1-based paragraph range that the scene dramatizes.
 
 Use production-facing action rather than novelistic prose. No source character names may appear.`;
     const sourceChapters = document.chapters.filter((chapter) =>
@@ -993,7 +994,7 @@ Dialogue and action must add meaningful information. Never pad length with repea
     };
     episode.content = renderEpisode(episode, options.durationSeconds);
     episodes.push(episode);
-    onEpisodeCandidate?.(structuredClone(episode));
+    await onEpisodeCandidate?.(structuredClone(episode));
     onPhase?.(
       "drafting",
       `已完成 ${index + 1} / ${outlines.length} 集`,

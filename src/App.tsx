@@ -651,6 +651,26 @@ export default function App() {
     };
   }, [project.id, project.previousVolumeSnapshotId]);
 
+  useEffect(() => {
+    if (!window.desktopAPI) return;
+    let cancelled = false;
+    window.desktopAPI
+      .readProjectJson({
+        projectId: project.id,
+        relativePath: "cache/last-run.json",
+      })
+      .then((value) => {
+        const count = (value as { requestCount?: number } | null)?.requestCount || 0;
+        if (!cancelled) setLastRequestCount(count);
+      })
+      .catch(() => {
+        if (!cancelled) setLastRequestCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
+
   const volumeWarning = openVolumeProject({
     previousSnapshotId: project.previousVolumeSnapshotId,
     snapshotPresent: !snapshotMissing,
@@ -688,6 +708,18 @@ export default function App() {
         } catch {
           analysisCache = { entries: {} };
         }
+        const frozenEpisodeContent = Object.fromEntries(
+          (project.result?.episodes || [])
+            .filter((episode) => {
+              const state = project.episodeReviews?.[String(episode.number)];
+              return (
+                state === "author_accepted" ||
+                state === "doctor_noted" ||
+                state === "producer_approved"
+              );
+            })
+            .map((episode) => [episode.number, episode.content]),
+        );
         result = await runOnlinePipeline({
           document: project.document,
           characters: project.characters,
@@ -695,6 +727,7 @@ export default function App() {
           promptAssets,
           analysisModelName: settings?.flashModel || settings?.model || "",
           analysisCache,
+          frozenEpisodeContent,
           callStructured: (payload) => window.desktopAPI!.callStructured(payload),
           confirmEstimate: (estimate) =>
             window.confirm(
@@ -720,11 +753,19 @@ export default function App() {
               value: cache,
             });
           },
-          onEpisodeCandidate: (episode) => {
-            void window.desktopAPI?.writeProjectJson({
+          onEpisodeCandidate: async (episode) => {
+            await window.desktopAPI?.writeProjectJson({
               projectId: project.id,
               category: "runs/candidates",
               itemId: `episode-${episode.number}`,
+              value: { status: "candidate", episode },
+            });
+          },
+          onSideCandidate: async (episode) => {
+            await window.desktopAPI?.writeProjectJson({
+              projectId: project.id,
+              category: "runs/candidates",
+              itemId: `episode-${episode.number}-repair`,
               value: { status: "candidate", episode },
             });
           },
@@ -745,6 +786,12 @@ export default function App() {
             category: "cache",
             itemId: "chapter-analysis",
             value: result.analysisCache,
+          });
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: "cache",
+            itemId: "last-run",
+            value: { requestCount: sumLedgerRequests(result.runLedger.entries) },
           });
         }
       } else {

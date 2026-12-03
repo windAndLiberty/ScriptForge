@@ -171,6 +171,7 @@ async function authorizeModality(modality) {
     },
     env: process.env,
     legacyKey: legacy,
+    authMode: settings.authMode,
   });
   if (!decision.requestCount) {
     throw new Error(
@@ -182,7 +183,12 @@ async function authorizeModality(modality) {
   }
   return {
     settings,
-    secret: decision.source === "legacy" ? legacy : process.env[decision.envName] || "",
+    secret:
+      decision.source === "legacy"
+        ? legacy
+        : decision.source === "env"
+          ? process.env[decision.envName] || ""
+          : "",
   };
 }
 
@@ -388,6 +394,15 @@ app.whenReady().then(() => {
       const checked = validateEnvVarName(payload.apiKey);
       if (!checked.ok) throw new Error("只保存环境变量名，不保存密钥");
     }
+    const videoHost = String(next.videoBaseUrl || "").trim()
+      ? new URL(normalizeApiRoot(next.videoBaseUrl)).host
+      : "";
+    if (videoHost && videoHost !== next.consentedEndpointHost && !payload.confirmEndpoint) {
+      throw new Error(`Confirm that selected project context may be sent to ${videoHost}.`);
+    }
+    if (payload.confirmEndpoint && videoHost) next.videoConsentedHost = videoHost;
+    await fs.mkdir(path.dirname(settingsPath()), { recursive: true });
+    await fs.writeFile(settingsPath(), JSON.stringify(next, null, 2), "utf8");
     if (typeof payload.licenseCode === "string" && payload.licenseCode.trim()) {
       if (!safeStorage.isEncryptionAvailable()) {
         throw new Error("此系统无法把激活码写入安全存储");
@@ -399,15 +414,6 @@ app.whenReady().then(() => {
         "utf8",
       );
     }
-    const videoHost = String(next.videoBaseUrl || "").trim()
-      ? new URL(normalizeApiRoot(next.videoBaseUrl)).host
-      : "";
-    if (videoHost && videoHost !== next.consentedEndpointHost && !payload.confirmEndpoint) {
-      throw new Error(`Confirm that selected project context may be sent to ${videoHost}.`);
-    }
-    if (payload.confirmEndpoint && videoHost) next.videoConsentedHost = videoHost;
-    await fs.mkdir(path.dirname(settingsPath()), { recursive: true });
-    await fs.writeFile(settingsPath(), JSON.stringify(next, null, 2), "utf8");
     return publicSettings(next);
   });
 
@@ -491,7 +497,21 @@ app.whenReady().then(() => {
     if (!["queued", "running", "succeeded", "failed"].includes(status)) {
       throw new Error("视频状态无法识别");
     }
-    return { id: payload.id, status, error: data?.error };
+    let mediaPath = "";
+    if (status === "succeeded" && typeof data?.url === "string" && payload.projectId && payload.episodeId && payload.shotId) {
+      const mediaResponse = await fetch(data.url);
+      if (!mediaResponse.ok) throw new Error("无法下载视频结果");
+      const content = Buffer.from(await mediaResponse.arrayBuffer());
+      if (!content.length) throw new Error("视频结果为空");
+      mediaPath = await projectStore.writeBinary(
+        payload.projectId,
+        `media/${payload.episodeId}`,
+        payload.shotId,
+        "mp4",
+        content,
+      );
+    }
+    return { id: payload.id, status, error: data?.error, mediaPath };
   });
 
   ipcMain.handle("media:read", async (_event, payload) => {

@@ -79,7 +79,7 @@ interface DesktopAPI {
     aspectRatio: string;
     createPath?: string;
   }) => Promise<{ id: string; status: string }>;
-  readVideoJob: (payload: { id: string; statusPath?: string }) => Promise<{ id: string; status: string; error?: string }>;
+  readVideoJob: (payload: { id: string; statusPath?: string; projectId?: string; episodeId?: string; shotId?: string }) => Promise<{ id: string; status: string; error?: string; mediaPath?: string }>;
   readProjectMedia: (payload: { projectId: string; relativePath: string }) => Promise<string>;
   getVersion: () => Promise<string>;
 }

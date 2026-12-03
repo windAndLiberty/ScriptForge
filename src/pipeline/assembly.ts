@@ -28,18 +28,36 @@ export function assembleEpisode(input: {
   episodeNumber: number;
   shots: AssemblyShot[];
   ffmpegAvailable: boolean;
+  encode?: (parts: Uint8Array[]) => Uint8Array;
 }): { mp4: Uint8Array | null; edit: EpisodeEditList } {
   const edit = buildEpisodeEdit(input.episodeNumber, input.shots);
-  if (edit.gaps.length || !input.ffmpegAvailable) return { mp4: null, edit };
-  const parts = input.shots.map((shot) => shot.bytes || new Uint8Array());
-  const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  const mp4 = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    mp4.set(part, offset);
-    offset += part.byteLength;
-  }
-  return { mp4, edit };
+  if (edit.gaps.length || !input.ffmpegAvailable || !input.encode) return { mp4: null, edit };
+  const parts = input.shots
+    .filter((shot) => shot.status === "accepted")
+    .map((shot) => shot.bytes || new Uint8Array());
+  return { mp4: input.encode(parts), edit };
+}
+
+export function sceneCueDurations(episode: {
+  runtime?: { estimatedSeconds?: number };
+  scenes: Array<{ dialogue: Array<{ text: string }> }>;
+}) {
+  const total =
+    episode.runtime?.estimatedSeconds && episode.runtime.estimatedSeconds > 0
+      ? episode.runtime.estimatedSeconds
+      : 60;
+  if (!episode.scenes.length) return [];
+  const weights = episode.scenes.map((scene) =>
+    Math.max(
+      1,
+      scene.dialogue.reduce((sum, line) => sum + line.text.length, 0),
+    ),
+  );
+  const weightSum = weights.reduce((sum, value) => sum + value, 0);
+  const durations = weights.map((weight) => (weight / weightSum) * total);
+  const drift = total - durations.reduce((sum, value) => sum + value, 0);
+  durations[durations.length - 1] += drift;
+  return durations;
 }
 
 const COMPLIANCE_ITEMS = ["版权", "改编授权", "备案", "平台规则", "AI 标识"];
@@ -135,14 +153,15 @@ export function buildDeliveryFiles(input: {
     "screenplay.md": screenplay,
     "storyboard.md": input.storyboardMarkdown,
     "subtitles.srt": input.episodes
-      .map((episode) =>
-        renderSubtitles(
-          episode.scenes.map((scene) => ({
-            durationSeconds: 0,
+      .map((episode) => {
+        const durations = sceneCueDurations(episode);
+        return renderSubtitles(
+          episode.scenes.map((scene, index) => ({
+            durationSeconds: durations[index] || 0,
             dialogue: scene.dialogue.map((line) => `${line.speaker}：${line.text}`).join("\n"),
           })),
-        ),
-      )
+        );
+      })
       .join("\n"),
     "cover-lines.md": covers,
     "hooks.txt": hooks,

@@ -26,11 +26,14 @@ import { planPreviewRequest, previewSelectionEnabled } from "./mediaEstimate";
 import { planReshoot, runGenericVideoJobs } from "./genericVideoJob";
 import {
   assembleEpisode,
+  buildDeliveryFiles,
+  sceneCueDurations,
   complianceChecklist,
   projectStatusAfterCompliance,
   renderSubtitles,
 } from "./assembly";
 import { buildOfflineStoryboard } from "./storyboard";
+import { episodeTransportSchema } from "./online";
 import {
   isDeliveryComplete,
   openVolumeProject,
@@ -216,6 +219,15 @@ describe("环境变量名和激活门", () => {
         legacyKey: "legacy",
       }).requestCount,
     ).toBe(0);
+    expect(
+      modalityRequest({
+        licensed: true,
+        modality: "text",
+        authMode: "none",
+        settings: { textModel: "writer", textEnvName: "" },
+        env: {},
+      }).requestCount,
+    ).toBe(1);
     expect(generationAllowed({ licensed: false, devBypass: true })).toBe(false);
     expect(SHIPPING_LICENSE_BYPASS).toBe(false);
   });
@@ -329,6 +341,21 @@ describe("成片资产、预演、视频、重拍和合成", () => {
     });
     expect(cancelled.requestCount).toBe(0);
     expect(creates).toBe(0);
+    let resumedCreates = 0;
+    const resumed = await runGenericVideoJobs({
+      licensed: true,
+      modelName: "video",
+      envName: "VIDEO_KEY",
+      shots: [{ shotId: "shot-1", seconds: 4, existingId: "job-kept" }],
+      confirm: async () => true,
+      create: async () => {
+        resumedCreates += 1;
+        return { id: "job-new" };
+      },
+      fetchStatus: async () => ({ status: "succeeded" }),
+    });
+    expect(resumedCreates).toBe(0);
+    expect(resumed.jobs[0]?.id).toBe("job-kept");
     const original = new Uint8Array([9, 8, 7]);
     const before = original.slice();
     const reshoot = planReshoot({
@@ -411,6 +438,36 @@ describe("成片资产、预演、视频、重拍和合成", () => {
       { durationSeconds: 36, dialogue: "乙" },
     ]);
     expect(srt).toContain("00:01:00,000");
+    const delivered = buildDeliveryFiles({
+      projectName: "缺角",
+      episodes: [{ ...story.episodes[0], runtime: { estimatedSeconds: 60, speechSeconds: 40, performanceSeconds: 10, transitionSeconds: 10, dialogueLines: 1, spokenCharacters: 6, longDialogueLines: 0, actionBeats: 1 } }],
+      storyboardMarkdown: "",
+      openBlockers: false,
+    });
+    expect(delivered.files["subtitles.srt"]).not.toContain("00:00:00,000 --> 00:00:00,000");
+    expect(sceneCueDurations(story.episodes[0]).reduce((sum, value) => sum + value, 0)).toBe(60);
+    const encoded = assembleEpisode({
+      episodeNumber: 1,
+      ffmpegAvailable: true,
+      shots: [
+        { id: "shot-1", number: 1, status: "accepted", durationSeconds: 30, bytes: new Uint8Array([1, 2]) },
+        { id: "shot-2", number: 2, status: "accepted", durationSeconds: 30, bytes: new Uint8Array([3]) },
+      ],
+      encode: (parts) => new Uint8Array([parts.length]),
+    });
+    expect(Array.from(encoded.mp4 || [])).toEqual([2]);
+    const unencoded = assembleEpisode({
+      episodeNumber: 1,
+      ffmpegAvailable: true,
+      shots: [
+        { id: "shot-1", number: 1, status: "accepted", durationSeconds: 60, bytes: new Uint8Array([1]) },
+      ],
+    });
+    expect(unencoded.mp4).toBeNull();
+    const schema = episodeTransportSchema() as {
+      properties: { scenes: { items: { required: string[] } } };
+    };
+    expect(schema.properties.scenes.items.required).toContain("sourceSpans");
   });
 });
 

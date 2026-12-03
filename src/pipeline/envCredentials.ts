@@ -71,12 +71,16 @@ export function modalityRequest(input: {
   settings: EnvCredentialSettings;
   env?: Record<string, string | undefined>;
   legacyKey?: string;
+  authMode?: string;
 }) {
   if (!generationAllowed({ licensed: input.licensed })) {
     return { requestCount: 0 as const, reason: "unlicensed" as const };
   }
   const modelName = modelNameFor(input.modality, input.settings);
   if (!modelName) return { requestCount: 0 as const, reason: "empty-model" as const };
+  if (input.authMode === "none") {
+    return { requestCount: 1 as const, reason: "none" as const, source: "none" as const };
+  }
   const envName = effectiveEnvName(input.modality, input.settings);
   if (input.modality === "video" && !envName) {
     return { requestCount: 0 as const, reason: "empty-video-env" as const };
