@@ -708,18 +708,14 @@ export default function App() {
         } catch {
           analysisCache = { entries: {} };
         }
-        const frozenEpisodeContent = Object.fromEntries(
-          (project.result?.episodes || [])
-            .filter((episode) => {
-              const state = project.episodeReviews?.[String(episode.number)];
-              return (
-                state === "author_accepted" ||
-                state === "doctor_noted" ||
-                state === "producer_approved"
-              );
-            })
-            .map((episode) => [episode.number, episode.content]),
-        );
+        const frozenEpisodes = (project.result?.episodes || []).filter((episode) => {
+          const state = project.episodeReviews?.[String(episode.number)];
+          return (
+            state === "author_accepted" ||
+            state === "doctor_noted" ||
+            state === "producer_approved"
+          );
+        });
         result = await runOnlinePipeline({
           document: project.document,
           characters: project.characters,
@@ -727,7 +723,7 @@ export default function App() {
           promptAssets,
           analysisModelName: settings?.flashModel || settings?.model || "",
           analysisCache,
-          frozenEpisodeContent,
+          frozenEpisodes,
           callStructured: (payload) => window.desktopAPI!.callStructured(payload),
           confirmEstimate: (estimate) =>
             window.confirm(

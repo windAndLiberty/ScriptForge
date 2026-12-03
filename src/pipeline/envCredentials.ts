@@ -78,7 +78,7 @@ export function modalityRequest(input: {
   }
   const modelName = modelNameFor(input.modality, input.settings);
   if (!modelName) return { requestCount: 0 as const, reason: "empty-model" as const };
-  if (input.authMode === "none") {
+  if (input.authMode === "none" && input.modality !== "video") {
     return { requestCount: 1 as const, reason: "none" as const, source: "none" as const };
   }
   const envName = effectiveEnvName(input.modality, input.settings);

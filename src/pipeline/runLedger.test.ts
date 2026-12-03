@@ -20,6 +20,7 @@ import { runOnlinePipeline } from "./online";
 import type {
   AdaptationOptions,
   CharacterProfile,
+  Episode,
   NovelDocument,
 } from "../domain";
 
@@ -326,6 +327,46 @@ describe("在线管线的账本和候选", () => {
     });
     expect(seen[0]).toBe(1);
     expect(seen).toContain(2);
+  });
+
+  it("已接受的集不会被重写", async () => {
+    const calls: string[] = [];
+    const frozen: Episode = {
+      id: "episode-1",
+      number: 1,
+      title: "已接受",
+      sourceChapterIds: ["chapter-1"],
+      openingHook: "剑已出鞘",
+      objective: "验印",
+      reversal: "朱砂落地",
+      endHook: "山门落锁",
+      scenes: [
+        {
+          id: "episode-1-scene-1",
+          heading: "外景 山门 - 日",
+          location: "山门",
+          action: "程野把旧印按上验印石。",
+          sourceSpans: [{ chapterId: "chapter-1", startParagraph: 1, endParagraph: 2 }],
+          dialogue: [
+            { speaker: "程野", text: "这枚旧印缺了一角。" },
+            { speaker: "顾川", text: "你从哪听来的？" },
+          ],
+        },
+      ],
+      content: "已接受正文保持不变",
+    };
+    const result = await runOnlinePipeline({
+      document,
+      characters,
+      options: { ...options, episodeCount: 1 },
+      analysisModelName: "flash-a",
+      callStructured: caller(calls),
+      confirmEstimate: async () => true,
+      frozenEpisodes: [frozen],
+    });
+    expect(calls.some((name) => name.startsWith("episode_1"))).toBe(false);
+    expect(result.episodes[0]?.content).toBe("已接受正文保持不变");
+    expect(result.episodes[0]?.scenes[0]?.action).toBe("程野把旧印按上验印石。");
   });
 
   it("抽取成功一组后立即交出缓存，后续失败仍留下这一组", async () => {

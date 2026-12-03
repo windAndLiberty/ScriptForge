@@ -228,6 +228,15 @@ describe("环境变量名和激活门", () => {
         env: {},
       }).requestCount,
     ).toBe(1);
+    expect(
+      modalityRequest({
+        licensed: true,
+        modality: "video",
+        authMode: "none",
+        settings: { videoModel: "video", videoEnvName: "" },
+        env: {},
+      }).requestCount,
+    ).toBe(0);
     expect(generationAllowed({ licensed: false, devBypass: true })).toBe(false);
     expect(SHIPPING_LICENSE_BYPASS).toBe(false);
   });

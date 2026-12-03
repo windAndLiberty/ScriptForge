@@ -38,7 +38,7 @@ function modalityRequest(input) {
   }
   const modelName = modelNameFor(input.modality, input.settings);
   if (!modelName) return { requestCount: 0, reason: "empty-model" };
-  if (input.authMode === "none") {
+  if (input.authMode === "none" && input.modality !== "video") {
     return { requestCount: 1, reason: "none", source: "none" };
   }
   const envName = effectiveEnvName(input.modality, input.settings);

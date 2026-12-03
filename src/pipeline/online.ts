@@ -529,8 +529,8 @@ export async function runAdaptation(params: {
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
   voiceCard?: VoiceCard | null;
   hookSelections?: Record<number, string | undefined>;
-  frozenEpisodeContent?: Record<number, string>;
-  onSideCandidate?: (episode: Episode) => void;
+  frozenEpisodes?: Episode[];
+  onSideCandidate?: (episode: Episode) => void | Promise<void>;
 }) {
   if (params.mode === "offline") {
     return buildOfflineAdaptation(params.document, params.characters, params.options);
@@ -562,8 +562,8 @@ export async function runOnlinePipeline(params: {
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
   voiceCard?: VoiceCard | null;
   hookSelections?: Record<number, string | undefined>;
-  frozenEpisodeContent?: Record<number, string>;
-  onSideCandidate?: (episode: Episode) => void;
+  frozenEpisodes?: Episode[];
+  onSideCandidate?: (episode: Episode) => void | Promise<void>;
 }): Promise<AdaptationResult & { runLedger: RunLedger; analysisCache: AnalysisCache }> {
   const {
     document,
@@ -804,9 +804,17 @@ ${contractCheck.issues.join("；")}
 
   const outlines = outline.episodes.slice(0, options.episodeCount);
   const episodes: Episode[] = [];
+  const frozenEpisodes = params.frozenEpisodes || [];
   onPhase?.("drafting", "正在按连续性上下文逐集生成", 55);
   for (let index = 0; index < outlines.length; index += 1) {
     const item = outlines[index];
+    const kept = frozenEpisodes.find((episode) => episode.number === item.number);
+    if (kept) {
+      const frozen = structuredClone(kept);
+      episodes.push(frozen);
+      await onEpisodeCandidate?.(structuredClone(frozen));
+      continue;
+    }
     const budget = runtimeBudget({
       ...options,
       scenesPerEpisode: item.sceneCount,
@@ -1010,9 +1018,17 @@ Dialogue and action must add meaningful information. Never pad length with repea
     storyBible,
     callStructured,
     onPhase,
-    frozenContent: params.frozenEpisodeContent,
+    frozenContent: Object.fromEntries(
+      frozenEpisodes.map((episode) => [episode.number, episode.content]),
+    ),
     onSideCandidate: params.onSideCandidate,
   });
+  for (const kept of frozenEpisodes) {
+    const index = trustedResult.episodes.findIndex(
+      (episode) => episode.number === kept.number,
+    );
+    if (index >= 0) trustedResult.episodes[index] = structuredClone(kept);
+  }
   if (trustedResult.quality.gate) {
     trustedResult.quality.gate = applySourceAnchorGate(
       trustedResult.quality.gate,

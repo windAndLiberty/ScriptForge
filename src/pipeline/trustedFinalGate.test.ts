@@ -8,7 +8,7 @@ import type {
 } from "../domain";
 import { estimateEpisodeRuntime } from "./episodeBudget";
 import { renderEpisode } from "./offline";
-import { runTrustedFinalGate } from "./trustedFinalGate";
+import { episodeRepairSchema, runTrustedFinalGate } from "./trustedFinalGate";
 
 const options: AdaptationOptions = {
   episodeCount: 1,
@@ -117,6 +117,13 @@ function episode(): Episode {
 }
 
 describe("成稿尾段可信闭环", () => {
+  it("终审修复必须带回原文锚点", () => {
+    const required = (
+      episodeRepairSchema.properties.scenes.items as { required: string[] }
+    ).required;
+    expect(required).toContain("sourceSpans");
+  });
+
   it("跨集审片登记问题，定向修复后复验并保留完整台账", async () => {
     const calls: Array<{ name: string; route?: string }> = [];
     const result = await runTrustedFinalGate({
@@ -191,7 +198,9 @@ describe("成稿尾段可信闭环", () => {
       options,
       storyBible,
       frozenContent: { 1: acceptedBytes },
-      onSideCandidate: (candidate) => side.push(candidate),
+      onSideCandidate: (candidate) => {
+        side.push(candidate);
+      },
       callStructured: async <T,>(payload: { name: string }): Promise<T> => {
         if (payload.name === "series_quality_audit_window-1-1") {
           return {

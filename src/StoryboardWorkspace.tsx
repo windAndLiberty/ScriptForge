@@ -113,8 +113,7 @@ export function StoryboardWorkspace({ project, locale, settings, promptAssets, o
   };
   const video = async () => {
     if (!story) return;
-    const videoWithoutKey = settings?.authMode === "none";
-    if (!licensed || !settings?.videoModel?.trim() || (!videoWithoutKey && !settings.videoEnvName?.trim())) {
+    if (!licensed || !settings?.videoModel?.trim() || !settings.videoEnvName?.trim()) {
       onError(zh ? "视频请求数为 0" : "No video request was sent");
       return;
     }

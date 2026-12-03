@@ -26,11 +26,7 @@ export async function runGenericVideoJobs(input: {
   concurrency?: number;
 }): Promise<{ requestCount: number; createCount: number; jobs: GenericVideoResult[] }> {
   const totalSeconds = input.shots.reduce((sum, shot) => sum + shot.seconds, 0);
-  if (
-    !input.licensed ||
-    !input.modelName.trim() ||
-    (input.authMode !== "none" && !input.envName.trim())
-  ) {
+  if (!input.licensed || !input.modelName.trim() || !input.envName.trim()) {
     return { requestCount: 0, createCount: 0, jobs: [] };
   }
   const accepted = await input.confirm({

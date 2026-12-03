@@ -79,7 +79,7 @@ function seriesAuditSchema(episodeCount: number) {
   };
 }
 
-const episodeRepairSchema = {
+export const episodeRepairSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
@@ -93,6 +93,19 @@ const episodeRepairSchema = {
           heading: { type: "string", minLength: 1 },
           location: { type: "string", minLength: 1 },
           action: { type: "string", minLength: 1 },
+          sourceSpans: {
+            type: "array",
+            items: {
+              type: "object",
+              additionalProperties: false,
+              properties: {
+                chapterId: { type: "string" },
+                startParagraph: { type: "integer", minimum: 1 },
+                endParagraph: { type: "integer", minimum: 1 },
+              },
+              required: ["chapterId", "startParagraph", "endParagraph"],
+            },
+          },
           dialogue: {
             type: "array",
             minItems: 1,
@@ -107,7 +120,7 @@ const episodeRepairSchema = {
             },
           },
         },
-        required: ["heading", "location", "action", "dialogue"],
+        required: ["heading", "location", "action", "dialogue", "sourceSpans"],
       },
     },
   },
@@ -200,7 +213,7 @@ export async function runTrustedFinalGate(params: {
   callStructured: StructuredCaller;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
   frozenContent?: Record<number, string>;
-  onSideCandidate?: (episode: Episode) => void;
+  onSideCandidate?: (episode: Episode) => void | Promise<void>;
 }) {
   const {
     characters,
@@ -322,7 +335,7 @@ export async function runTrustedFinalGate(params: {
       {
         instructions: `You are the delivery revision writer. Repair only material defects in the issue ledger while preserving the episode contract, source facts, approved names, and dynamic scene count.
 Return complete scenes without explaining the revision process. Never evade an issue through added narration, repeated dialogue, invented rules, or removal of a key fact.
-The repaired episode must still meet runtime, dialogue-density, speaking-character, and action-rhythm budgets.`,
+The repaired episode must still meet runtime, dialogue-density, speaking-character, and action-rhythm budgets. Every scene must include sourceSpans with chapterId and a 1-based paragraph range. Keep existing anchors unless the repair moves the scene to a different passage.`,
         input: `【故事圣经】${JSON.stringify(compactStoryBible(storyBible))}
 【上一集】${JSON.stringify(previousEpisode ? auditPayload(previousEpisode) : null)}
 【待修复本集】${JSON.stringify(auditPayload(currentEpisode))}
@@ -384,7 +397,7 @@ The repaired episode must still meet runtime, dialogue-density, speaking-charact
     } else if (authorAccepted) {
       episodes[episodeIndex] = { ...currentEpisode, content: frozen };
     }
-    if (!accepted || authorAccepted) onSideCandidate?.(candidate);
+    if (!accepted || authorAccepted) await onSideCandidate?.(candidate);
     trace.push({
       id: `repair-episode-${episodeNumber}`,
       stage: "targeted_repair",
