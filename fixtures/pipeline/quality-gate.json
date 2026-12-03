@@ -1,0 +1,21 @@
+{
+  "version": "trusted-quality-gate-v1",
+  "status": "needs_review",
+  "deterministicScore": 70,
+  "auditedWindows": 1,
+  "repairAttempts": 0,
+  "acceptedRepairs": 0,
+  "openIssueCount": 1,
+  "issues": [
+    {
+      "id": "issue-1",
+      "severity": "major",
+      "category": "hook",
+      "episodeNumbers": [1],
+      "evidence": "开场没有可见冲突",
+      "repairInstruction": "前五秒让林昭被拦住",
+      "status": "open"
+    }
+  ],
+  "trace": []
+}

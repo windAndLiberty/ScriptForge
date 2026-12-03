@@ -8,7 +8,7 @@ import type {
 } from "../domain";
 import { estimateEpisodeRuntime } from "./episodeBudget";
 import { renderEpisode } from "./offline";
-import { runTrustedFinalGate } from "./trustedFinalGate";
+import { episodeRepairSchema, runTrustedFinalGate } from "./trustedFinalGate";
 
 const options: AdaptationOptions = {
   episodeCount: 1,
@@ -117,6 +117,13 @@ function episode(): Episode {
 }
 
 describe("成稿尾段可信闭环", () => {
+  it("终审修复必须带回原文锚点", () => {
+    const required = (
+      episodeRepairSchema.properties.scenes.items as { required: string[] }
+    ).required;
+    expect(required).toContain("sourceSpans");
+  });
+
   it("跨集审片登记问题，定向修复后复验并保留完整台账", async () => {
     const calls: Array<{ name: string; route?: string }> = [];
     const result = await runTrustedFinalGate({
@@ -179,5 +186,71 @@ describe("成稿尾段可信闭环", () => {
     expect(
       calls.find((call) => call.name.endsWith("_final_repair"))?.route,
     ).toBe("primary");
+  });
+
+  it("终审打回时已接受正文的字节不变，修复成为旁边的候选", async () => {
+    const original = episode();
+    const acceptedBytes = original.content;
+    const side: Episode[] = [];
+    const result = await runTrustedFinalGate({
+      episodes: [structuredClone(original)],
+      characters,
+      options,
+      storyBible,
+      frozenContent: { 1: acceptedBytes },
+      onSideCandidate: (candidate) => {
+        side.push(candidate);
+      },
+      callStructured: async <T,>(payload: { name: string }): Promise<T> => {
+        if (payload.name === "series_quality_audit_window-1-1") {
+          return {
+            passed: false,
+            score: 40,
+            issues: [
+              {
+                id: "reject-repair",
+                severity: "major",
+                category: "hook",
+                episodeNumbers: [1],
+                evidence: "结尾没有动作",
+                repairInstruction: "补上落锁",
+              },
+            ],
+          } as T;
+        }
+        if (payload.name === "episode_1_final_repair") {
+          return {
+            scenes: richScenes().map(({ id: _id, ...scene }) => ({
+              ...scene,
+              action: `${scene.action}山门落锁。`,
+            })),
+          } as T;
+        }
+        if (payload.name === "episode_1_final_semantic_audit") {
+          return { passed: false, score: 10, issues: ["未修好"], repairBrief: [] } as T;
+        }
+        if (payload.name === "series_quality_verify_window-1-1") {
+          return {
+            passed: false,
+            score: 40,
+            issues: [
+              {
+                id: "reject-repair",
+                severity: "major",
+                category: "hook",
+                episodeNumbers: [1],
+                evidence: "结尾没有动作",
+                repairInstruction: "补上落锁",
+              },
+            ],
+          } as T;
+        }
+        throw new Error(`Unexpected call: ${payload.name}`);
+      },
+    });
+    expect(result.episodes[0].content).toBe(acceptedBytes);
+    expect(side).toHaveLength(1);
+    expect(side[0].content).not.toBe(acceptedBytes);
+    expect(result.quality.gate?.status).toBe("needs_review");
   });
 });

@@ -69,6 +69,16 @@ import {
   runOnlinePipeline,
 } from "./pipeline/online";
 import {
+  projectPhaseAfterRunError,
+  providerUsageNote,
+  sumLedgerRequests,
+  type AnalysisCache,
+  type RunLedger,
+} from "./pipeline/runLedger";
+import { generationAllowed, UnlicensedError } from "./pipeline/envCredentials";
+import { isDeliveryComplete, openVolumeProject, transitionEpisodeReview } from "./pipeline/reviewStates";
+import type { EpisodeReviewState } from "./pipeline/reviewStates";
+import {
   sanitizeAdaptationResult,
   sanitizeCharacters,
   sanitizeDocument,
@@ -117,8 +127,8 @@ const DEFAULT_OPTIONS: AdaptationOptions = {
 
 function hasModelConnection(settings: ModelSettings | null | undefined) {
   return Boolean(
-    settings &&
-      (settings.authMode === "none" || settings.hasApiKey) &&
+    settings?.licensed &&
+      (settings.authMode === "none" || settings.hasApiKey || settings.textEnvStatus === "已设置") &&
       settings.hasFlashModel,
   );
 }
@@ -300,6 +310,8 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<StoredProject | null>(null);
   const [settings, setSettings] = useState<ModelSettings | null>(null);
+  const [lastRequestCount, setLastRequestCount] = useState(0);
+  const [snapshotMissing, setSnapshotMissing] = useState(false);
   const [useOnline, setUseOnline] = useState(false);
   const [running, setRunning] = useState(false);
   const [bookRunning, setBookRunning] = useState(false);
@@ -612,6 +624,58 @@ export default function App() {
     setProgress(percent);
   };
 
+  useEffect(() => {
+    const snapshotId = project.previousVolumeSnapshotId;
+    if (!snapshotId) {
+      setSnapshotMissing(false);
+      return;
+    }
+    if (!window.desktopAPI) {
+      setSnapshotMissing(true);
+      return;
+    }
+    let cancelled = false;
+    window.desktopAPI
+      .readProjectJson({
+        projectId: project.id,
+        relativePath: `snapshots/${snapshotId}.json`,
+      })
+      .then(() => {
+        if (!cancelled) setSnapshotMissing(false);
+      })
+      .catch(() => {
+        if (!cancelled) setSnapshotMissing(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, project.previousVolumeSnapshotId]);
+
+  useEffect(() => {
+    if (!window.desktopAPI) return;
+    let cancelled = false;
+    window.desktopAPI
+      .readProjectJson({
+        projectId: project.id,
+        relativePath: "cache/last-run.json",
+      })
+      .then((value) => {
+        const count = (value as { requestCount?: number } | null)?.requestCount || 0;
+        if (!cancelled) setLastRequestCount(count);
+      })
+      .catch(() => {
+        if (!cancelled) setLastRequestCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id]);
+
+  const volumeWarning = openVolumeProject({
+    previousSnapshotId: project.previousVolumeSnapshotId,
+    snapshotPresent: !snapshotMissing,
+  }).warning;
+
   const runPipeline = async () => {
     if (!project.document) {
       setError(t("请先导入小说文本"));
@@ -621,7 +685,13 @@ export default function App() {
       setError("");
       setRunning(true);
       setActiveTab("outline");
-      let result: AdaptationResult;
+      if (!generationAllowed({ licensed: Boolean(settings?.licensed) })) {
+        throw new UnlicensedError();
+      }
+      let result: AdaptationResult & {
+        runLedger?: RunLedger;
+        analysisCache?: AnalysisCache;
+      };
       if (useOnline) {
         if (
           !window.desktopAPI ||
@@ -629,16 +699,97 @@ export default function App() {
         ) {
           throw new Error(t("请先完成双模型配置"));
         }
+        let analysisCache: { entries: Record<string, unknown> } = { entries: {} };
+        try {
+          analysisCache = await window.desktopAPI.readProjectJson({
+            projectId: project.id,
+            relativePath: "cache/chapter-analysis.json",
+          });
+        } catch {
+          analysisCache = { entries: {} };
+        }
+        const frozenEpisodes = (project.result?.episodes || []).filter((episode) => {
+          const state = project.episodeReviews?.[String(episode.number)];
+          return (
+            state === "author_accepted" ||
+            state === "doctor_noted" ||
+            state === "producer_approved"
+          );
+        });
         result = await runOnlinePipeline({
           document: project.document,
           characters: project.characters,
           options: project.options,
           promptAssets,
+          analysisModelName: settings?.flashModel || settings?.model || "",
+          analysisCache,
+          frozenEpisodes,
           callStructured: (payload) => window.desktopAPI!.callStructured(payload),
+          confirmEstimate: (estimate) =>
+            window.confirm(
+              t(
+                "预计最多 {{count}} 次请求，共 {{episodes}} 集，输出上限合计 {{tokens}}。{{label}}。费用付给所填供应商，不是剧擎售价。{{history}}",
+                {
+                  count: estimate.requestCount,
+                  episodes: estimate.episodeCount,
+                  tokens: estimate.outputTokenLimit,
+                  label: t(estimate.label),
+                  history: lastRequestCount
+                    ? t("上次实际请求 {{count}} 次。", { count: lastRequestCount })
+                    : "",
+                },
+              ),
+            ),
+          onAnalysisCached: async (cache) => {
+            if (!window.desktopAPI) return;
+            await window.desktopAPI.writeProjectJson({
+              projectId: project.id,
+              category: "cache",
+              itemId: "chapter-analysis",
+              value: cache,
+            });
+          },
+          onEpisodeCandidate: async (episode) => {
+            await window.desktopAPI?.writeProjectJson({
+              projectId: project.id,
+              category: "runs/candidates",
+              itemId: `episode-${episode.number}`,
+              value: { status: "candidate", episode },
+            });
+          },
+          onSideCandidate: async (episode) => {
+            await window.desktopAPI?.writeProjectJson({
+              projectId: project.id,
+              category: "runs/candidates",
+              itemId: `episode-${episode.number}-repair`,
+              value: { status: "candidate", episode },
+            });
+          },
           onCharacters: (characters) =>
             setProject((current) => ({ ...current, characters })),
           onPhase: onPipelinePhase,
         });
+        if (result.runLedger && result.analysisCache) {
+          setLastRequestCount(sumLedgerRequests(result.runLedger.entries));
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: `runs/${result.runLedger.id}`,
+            itemId: "ledger",
+            value: result.runLedger,
+          });
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: "cache",
+            itemId: "chapter-analysis",
+            value: result.analysisCache,
+          });
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: "cache",
+            itemId: "last-run",
+            value: { requestCount: sumLedgerRequests(result.runLedger.entries) },
+          });
+        }
       } else {
         const offlineCharacters = resolveModelCharacterNames(
           project.characters,
@@ -675,7 +826,17 @@ export default function App() {
           project.options,
         );
       }
-      const passedQualityGate = result.quality.passed;
+      const passedQualityGate = isDeliveryComplete({
+        qualityPassed: result.quality.passed,
+        gateStatus: result.quality.gate?.status,
+        openBlockerOrMajor: result.quality.gate?.issues.some(
+          (issue) =>
+            issue.status === "open" &&
+            (issue.severity === "blocker" || issue.severity === "major"),
+        ),
+        reviewState: project.episodeReviews?.[String(result.episodes[0]?.number ?? 1)],
+      });
+      const usageNote = result.runLedger ? providerUsageNote(result.runLedger.entries) : "";
       setProject((current) => ({
         ...current,
         result,
@@ -684,14 +845,19 @@ export default function App() {
       }));
       setProgress(100);
       setProgressDetail(
-        passedQualityGate
-          ? t("已完成 {{episodes}} 集，质检 {{score}} 分", {
-              episodes: result.episodes.length,
-              score: result.quality.score,
-            })
-          : t("成稿已生成，但未通过完整度质量门（{{score}} 分）", {
-              score: result.quality.score,
-            }),
+        [
+          passedQualityGate
+            ? t("已完成 {{episodes}} 集，质检 {{score}} 分", {
+                episodes: result.episodes.length,
+                score: result.quality.score,
+              })
+            : t("成稿已生成，但未通过完整度质量门（{{score}} 分）", {
+                score: result.quality.score,
+              }),
+          usageNote ? t(usageNote) : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       );
       setActiveTab(passedQualityGate ? "script" : "quality");
       setSelectedEpisode(0);
@@ -709,6 +875,11 @@ export default function App() {
         );
       }
     } catch (caught) {
+      if (projectPhaseAfterRunError(caught) === "unchanged") {
+        setError("");
+        setProgressDetail(t("已取消本次运行"));
+        return;
+      }
       const message = cleanAppError(caught, t("生成失败"));
       setError(message);
       setProject((current) => ({ ...current, phase: "failed" }));
@@ -748,6 +919,9 @@ export default function App() {
     }
     try {
       setError("");
+      if (!generationAllowed({ licensed: Boolean(settings?.licensed) })) {
+        throw new UnlicensedError();
+      }
       setBookRunning(true);
       setBookProgress({
         stage: "preparing",
@@ -1410,6 +1584,19 @@ export default function App() {
                     onSelectEpisode={setSelectedEpisode}
                     episode={selectedEpisodeData}
                     onChangeContent={updateEpisodeContent}
+                    onReview={(episodeNumber, next) => {
+                      setProject((current) => {
+                        const currentState = current.episodeReviews?.[String(episodeNumber)] || "draft";
+                        const state = transitionEpisodeReview(currentState, next);
+                        return {
+                          ...current,
+                          episodeReviews: {
+                            ...(current.episodeReviews || {}),
+                            [String(episodeNumber)]: state,
+                          },
+                        };
+                      });
+                    }}
                   />
                 )}
                 {activeTab === "bible" && project.result?.storyBible && (
@@ -1443,6 +1630,11 @@ export default function App() {
         )}
       </main>
 
+      {volumeWarning && (
+        <div className="error-toast">
+          <span>{t(volumeWarning)}</span>
+        </div>
+      )}
       {error && (
         <div className="error-toast">
           <X size={16} />
@@ -3010,14 +3202,18 @@ function ScriptWorkspace({
   onSelectEpisode,
   episode,
   onChangeContent,
+  onReview,
 }: {
   project: StoredProject;
   selectedEpisode: number;
   onSelectEpisode: (index: number) => void;
   episode: import("./domain").Episode | undefined;
   onChangeContent: (content: string) => void;
+  onReview?: (episodeNumber: number, next: EpisodeReviewState) => void;
 }) {
   const { t } = useI18n();
+  const review = episode ? project.episodeReviews?.[String(episode.number)] || "draft" : "draft";
+  const missingAnchor = episode?.scenes.some((scene) => !scene.sourceSpans?.length);
   return (
     <div className="script-workspace">
       <div className="episode-rail">
@@ -3045,9 +3241,29 @@ function ScriptWorkspace({
             </div>
             <div>
               <span>{t("{{count}} 字", { count: episode.content.replace(/\s/g, "").length })}</span>
-              <span>{t("自动保存")}</span>
+              <span>{t(review === "draft" ? "草稿" : review === "author_accepted" ? "作者接受" : review === "doctor_noted" ? "剧本医生已注" : "制片已勾选")}</span>
+              {onReview && review !== "producer_approved" && (
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    const next: EpisodeReviewState =
+                      review === "draft"
+                        ? "author_accepted"
+                        : review === "author_accepted"
+                          ? "doctor_noted"
+                          : "producer_approved";
+                    onReview(episode.number, next);
+                  }}
+                >
+                  {t("向前记录审稿")}
+                </button>
+              )}
+              {onReview && review !== "draft" && (
+                <button className="text-button" onClick={() => onReview(episode.number, "draft")}>{t("退回草稿")}</button>
+              )}
             </div>
           </div>
+          {missingAnchor && <p>{t("缺少原文锚点")}</p>}
           <textarea
             value={episode.content}
             onChange={(event) => onChangeContent(event.target.value)}
@@ -3345,7 +3561,13 @@ function SettingsDialog({
     confirmEndpoint: false,
     sendReasoning: settings?.sendReasoning ?? true,
     reasoningEffort: settings?.reasoningEffort || ("low" as const),
-    apiKey: "",
+    textEnvName: settings?.textEnvName || "",
+    imageEnvName: settings?.imageEnvName || "",
+    speechEnvName: settings?.speechEnvName || "",
+    videoEnvName: settings?.videoEnvName || "",
+    videoModel: settings?.videoModel || "",
+    videoBaseUrl: settings?.videoBaseUrl || "",
+    licenseCode: "",
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -3381,8 +3603,8 @@ function SettingsDialog({
         <div className="security-banner">
           <ShieldCheck size={19} />
           <div>
-            <strong>{t("密钥不会进入前端代码或项目文件")}</strong>
-            <p>{t("Electron 主进程使用系统安全存储加密；模型调用也只从主进程发起。")}</p>
+            <strong>{t("买断价不包含模型调用。费用付给所填供应商。")}</strong>
+            <p>{t("这里只填写环境变量名。密钥值留在系统环境里，激活码只进系统安全存储，不会写入项目。")}</p>
           </div>
         </div>
         <div className="settings-grid">
@@ -3501,30 +3723,71 @@ function SettingsDialog({
                 setForm({ ...form, sendReasoning: event.target.checked })
               }
             />
-            <span>{t("向主模型发送 reasoning.effort 参数")}</span>
+            <span>{t("向创作模型发送 reasoning.effort 参数")}</span>
           </label>
-          <label className="full">
-            <span>
-              API Key{" "}
-              {settings?.hasApiKey && (
-                <em>{t("已保存 {{hint}}", { hint: settings.apiKeyHint })}</em>
-              )}
-            </span>
+          <label>
+            <span>{t("文本密钥环境变量名")} · {t(settings?.textEnvStatus || "未设置")}</span>
             <input
-              type="password"
-              value={form.apiKey}
-              onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
-              placeholder={
-                form.authMode === "none"
-                  ? t("无认证模式不需要密钥")
-                  : settings?.hasApiKey
-                    ? t("留空则保持现有密钥")
-                    : "sk-…"
-              }
-              disabled={form.authMode === "none"}
+              value={form.textEnvName}
+              onChange={(event) => setForm({ ...form, textEnvName: event.target.value })}
+              placeholder="SCRIPTFORGE_TEXT_API_KEY"
               autoComplete="off"
             />
           </label>
+          <label>
+            <span>{t("图片密钥环境变量名")} · {t(settings?.imageEnvStatus || "未设置")}</span>
+            <input
+              value={form.imageEnvName}
+              onChange={(event) => setForm({ ...form, imageEnvName: event.target.value })}
+              placeholder={t("留空则沿用文本变量名")}
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            <span>{t("语音密钥环境变量名")} · {t(settings?.speechEnvStatus || "未设置")}</span>
+            <input
+              value={form.speechEnvName}
+              onChange={(event) => setForm({ ...form, speechEnvName: event.target.value })}
+              placeholder={t("留空则沿用文本变量名")}
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            <span>{t("视频密钥环境变量名")} · {t(settings?.videoEnvStatus || "未设置")}</span>
+            <input
+              value={form.videoEnvName}
+              onChange={(event) => setForm({ ...form, videoEnvName: event.target.value })}
+              placeholder={t("留空则不发送视频请求")}
+              autoComplete="off"
+            />
+          </label>
+          <label>
+            <span>{t("视频模型（可选）")}</span>
+            <input
+              value={form.videoModel}
+              onChange={(event) => setForm({ ...form, videoModel: event.target.value })}
+              placeholder={t("模型名为空则不发送")}
+            />
+          </label>
+          <label>
+            <span>{t("视频 Base URL")}</span>
+            <input
+              value={form.videoBaseUrl}
+              onChange={(event) => setForm({ ...form, videoBaseUrl: event.target.value })}
+              placeholder={t("留空则沿用文本域名")}
+            />
+          </label>
+          <label className="full">
+            <span>{t("激活码")}</span>
+            <input
+              type="password"
+              value={form.licenseCode}
+              onChange={(event) => setForm({ ...form, licenseCode: event.target.value })}
+              placeholder={settings?.licensed ? t("已激活，留空则保持") : t("激活码只写入系统安全存储")}
+              autoComplete="off"
+            />
+          </label>
+          <p className="full">{t("留空则图片和语音沿用文本变量名。视频变量名留空则不发送视频请求。")}</p>
           <label className="full endpoint-consent">
             <input
               type="checkbox"

@@ -272,6 +272,7 @@ describe("在线成稿质量修订", () => {
             location: index === 0 ? "玄青宗山门" : "玄青宗议事堂",
             action:
               "剑锋贴住程野喉结。程野压下剑尖，把破损信物按上验印石。石面骤亮，顾川袖口落下一撮带血朱砂。众人转头盯住顾川，山门轰然落锁。",
+            sourceSpans: [{ chapterId: "chapter-1", startParagraph: index + 1, endParagraph: index + 1 }],
             dialogue: richDialogue.map((line, lineIndex) => ({
               ...line,
               text:

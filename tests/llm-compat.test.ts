@@ -279,6 +279,7 @@ describe("LLM structured-output compatibility", () => {
       heading: "内景 偏殿 - 日",
       location: "宗门偏殿",
       action: "两人当面对峙。",
+      sourceSpans: [{ chapterId: "chapter-1", startParagraph: 1, endParagraph: 2 }],
       dialogue: Array.from({ length: lineCount }, (_, index) => ({
         speaker: index % 2 ? "沈知雪" : "陈砚",
         text: index % 2 ? "你已经无路可退。" : "那就当众验清楚。",

@@ -12,6 +12,13 @@ export type Translate = (
   values?: Record<string, string | number>,
 ) => string;
 
+export const productCopy = {
+  estimateLabel: "估算，按请求上限，不是账单",
+  estimateLabelEnglish: "Estimate, a request cap, not a bill.",
+  providerPaid: "费用付给所填供应商，不是剧擎售价",
+  buyout: "买断价不包含模型调用",
+};
+
 const english: Record<string, string> = {
   "剧擎": "ScriptForge",
   "改编工坊": "Adaptation Studio",
@@ -315,6 +322,48 @@ const english: Record<string, string> = {
   "请先配置主模型和 Flash 轻量模型":
     "Configure both the primary and Flash models first",
   "请先完成双模型配置": "Complete the two-model setup first",
+  "预计最多 {{count}} 次请求。{{label}}。费用付给所填供应商，不是剧擎售价。":
+    "Up to {{count}} requests. {{label}}. This cost is paid to the provider you entered, not to ScriptForge.",
+  "预计最多 {{count}} 次请求，共 {{episodes}} 集，输出上限合计 {{tokens}}。{{label}}。费用付给所填供应商，不是剧擎售价。{{history}}":
+    "Up to {{count}} requests across {{episodes}} episodes. Output cap {{tokens}}. {{label}}. This cost is paid to the provider you entered, not to ScriptForge. {{history}}",
+  [productCopy.estimateLabel]: productCopy.estimateLabelEnglish,
+  "供应商未返回用量": "The provider did not return usage.",
+  "上次实际请求 {{count}} 次。": "Last run sent {{count}} requests.",
+  "已取消本次运行": "This run was cancelled.",
+  "买断价不包含模型调用。费用付给所填供应商。":
+    "The one-time purchase does not include model calls. That cost is paid to the provider you enter.",
+  "买断价不包含模型调用":
+    "The one-time purchase does not include model calls.",
+  "文本密钥环境变量名": "Text API environment variable",
+  "图片密钥环境变量名": "Image API environment variable",
+  "语音密钥环境变量名": "Speech API environment variable",
+  "视频密钥环境变量名": "Video API environment variable",
+  "只填写环境变量名，例如 SCRIPTFORGE_TEXT_API_KEY":
+    "Enter an environment variable name, for example SCRIPTFORGE_TEXT_API_KEY",
+  "已设置": "Set",
+  "未设置": "Not set",
+  "留空则图片和语音沿用文本变量名。视频变量名留空则不发送视频请求。":
+    "Leave image or speech empty to reuse the text variable. An empty video variable sends no video requests.",
+  "未读取到环境变量 {{name}}": "Environment variable {{name}} was not found",
+  "未激活，不能开始生成": "Activate the license before starting a generation",
+  "激活码只写入系统安全存储": "The activation code is stored only in system secure storage",
+  "激活码": "Activation code",
+  "缺少原文锚点": "Missing source anchor",
+  "缺少上一卷快照": "Previous volume snapshot is missing",
+  "向前记录审稿": "Record the next review state",
+  "退回草稿": "Return to draft",
+  "选区重写": "Rewrite selection",
+  "对模型可见": "Visible to the model",
+  "系列语气卡": "Series voice card",
+  "作者接受": "Author accepted",
+  "剧本医生已注": "Doctor noted",
+  "制片已勾选": "Producer approved",
+  "草稿": "Draft",
+  "预演": "Preview",
+  "生成视频": "Generate video",
+  "重拍": "Reshoot",
+  "合规清单的勾选不改变项目状态":
+    "Checking the compliance list does not change project status",
   "正在抽取故事事实、冲突和情绪爆点":
     "Extracting story facts, conflicts, and emotional beats",
   "正在应用人物改名表并检查重名":
@@ -470,8 +519,17 @@ const english: Record<string, string> = {
   "结构化输出": "Structured Output",
   "严格 JSON Schema": "Strict JSON Schema",
   "纯提示词 JSON": "Prompt-only JSON",
-  "向主模型发送 reasoning.effort 参数":
-    "Send reasoning.effort to the primary model",
+  "向创作模型发送 reasoning.effort 参数":
+    "Send reasoning.effort to the drafting model",
+  "留空则沿用文本变量名": "Leave empty to reuse the text variable",
+  "留空则不发送视频请求": "Leave empty to send no video requests",
+  "视频模型（可选）": "Video model (optional)",
+  "模型名为空则不发送": "An empty model name sends nothing",
+  "视频 Base URL": "Video base URL",
+  "留空则沿用文本域名": "Leave empty to reuse the text host",
+  "已激活，留空则保持": "Activated. Leave blank to keep it",
+  "这里只填写环境变量名。密钥值留在系统环境里，激活码只进系统安全存储，不会写入项目。":
+    "Enter environment variable names only. Secret values stay in the environment, and the activation code stays in system secure storage, not in the project.",
   "无认证模式不需要密钥": "No key is required in no-auth mode",
   "系统会自动调度两个模型；兼容模式由你显式选择，格式失败时不会自动发起第二次付费请求。":
     "The system routes both models automatically. You choose the compatibility mode explicitly, and a format failure never triggers a second paid request.",

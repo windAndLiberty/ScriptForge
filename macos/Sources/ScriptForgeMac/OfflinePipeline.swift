@@ -404,10 +404,12 @@ enum PipelineError: LocalizedError {
     case missingImageModel
     case missingSpeechModel
     case noSpeechText
+    case invalidEnvName
 
     var errorDescription: String? {
         switch self {
         case .noDocument: "请先导入故事或剧本"
+        case .invalidEnvName: "只保存环境变量名，不保存密钥"
         case .invalidNames: "人物新名不能为空、重复、与原名相同或使用占位名"
         case .missingAPIKey: "在线模式需要先配置 API Key"
         case .noResult: "尚未生成可导出的剧本"

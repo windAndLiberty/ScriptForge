@@ -529,10 +529,17 @@ struct ModelSettings: Codable, Hashable, Sendable {
     var speechVoice = "alloy"
     var useOnline = false
     var consentedEndpointHost = ""
+    var textEnvName = ""
+    var imageEnvName = ""
+    var speechEnvName = ""
+    var videoEnvName = ""
+    var videoModel = ""
+    var videoBaseURL = ""
 
     private enum CodingKeys: String, CodingKey {
         case baseURL, primaryModel, flashModel, reasoningEffort
         case imageModel, speechModel, speechVoice, useOnline, consentedEndpointHost
+        case textEnvName, imageEnvName, speechEnvName, videoEnvName, videoModel, videoBaseURL
     }
 
     init() {}
@@ -548,6 +555,12 @@ struct ModelSettings: Codable, Hashable, Sendable {
         speechVoice = try values.decodeIfPresent(String.self, forKey: .speechVoice) ?? "alloy"
         useOnline = try values.decodeIfPresent(Bool.self, forKey: .useOnline) ?? false
         consentedEndpointHost = try values.decodeIfPresent(String.self, forKey: .consentedEndpointHost) ?? ""
+        textEnvName = try values.decodeIfPresent(String.self, forKey: .textEnvName) ?? ""
+        imageEnvName = try values.decodeIfPresent(String.self, forKey: .imageEnvName) ?? ""
+        speechEnvName = try values.decodeIfPresent(String.self, forKey: .speechEnvName) ?? ""
+        videoEnvName = try values.decodeIfPresent(String.self, forKey: .videoEnvName) ?? ""
+        videoModel = try values.decodeIfPresent(String.self, forKey: .videoModel) ?? ""
+        videoBaseURL = try values.decodeIfPresent(String.self, forKey: .videoBaseURL) ?? ""
     }
 
     var endpointHost: String {
