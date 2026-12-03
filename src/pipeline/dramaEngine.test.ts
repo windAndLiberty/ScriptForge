@@ -150,6 +150,34 @@ describe("钩子、锚点、重写和语气卡", () => {
     ]);
     expect(gated?.status).toBe("needs_review");
     expect(gated?.issues.some((issue) => issue.severity === "major" && issue.status === "open")).toBe(true);
+    const grandfathered = applySourceAnchorGate(
+      report,
+      [
+        {
+          id: "episode-1",
+          number: 1,
+          title: "缺角",
+          sourceChapterIds: ["chapter-1"],
+          openingHook: "推门",
+          objective: "验印",
+          reversal: "新印",
+          endHook: "落锁",
+          scenes: [
+            {
+              id: "episode-1-scene-1",
+              heading: "内景 祠堂",
+              location: "祠堂",
+              action: "按印",
+              dialogue: [{ speaker: "林昭", text: "真印缺一角。" }],
+            },
+          ],
+          content: "林昭按印。",
+        },
+      ],
+      { exemptEpisodeNumbers: [1] },
+    );
+    expect(grandfathered?.status).toBe("passed");
+    expect(grandfathered?.issues).toEqual([]);
   });
 
   it("含角色8的选区重写被丢弃，编辑区保持原样", () => {

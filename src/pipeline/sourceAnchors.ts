@@ -40,8 +40,12 @@ export function sourceAnchorIssues(episodes: Episode[]): QualityGateIssue[] {
 export function applySourceAnchorGate(
   report: QualityGateReport | undefined,
   episodes: Episode[],
+  options?: { exemptEpisodeNumbers?: number[] },
 ): QualityGateReport | undefined {
-  const issues = sourceAnchorIssues(episodes);
+  const exempt = new Set(options?.exemptEpisodeNumbers ?? []);
+  const issues = sourceAnchorIssues(
+    episodes.filter((episode) => !exempt.has(episode.number)),
+  );
   if (!report || !issues.length) return report;
   const merged = [...report.issues, ...issues];
   const openIssueCount = merged.filter((issue) => issue.status === "open").length;

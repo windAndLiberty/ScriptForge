@@ -346,7 +346,6 @@ describe("在线管线的账本和候选", () => {
           heading: "外景 山门 - 日",
           location: "山门",
           action: "程野把旧印按上验印石。",
-          sourceSpans: [{ chapterId: "chapter-1", startParagraph: 1, endParagraph: 2 }],
           dialogue: [
             { speaker: "程野", text: "这枚旧印缺了一角。" },
             { speaker: "顾川", text: "你从哪听来的？" },
@@ -367,6 +366,9 @@ describe("在线管线的账本和候选", () => {
     expect(calls.some((name) => name.startsWith("episode_1"))).toBe(false);
     expect(result.episodes[0]?.content).toBe("已接受正文保持不变");
     expect(result.episodes[0]?.scenes[0]?.action).toBe("程野把旧印按上验印石。");
+    expect(
+      result.quality.gate?.issues.some((issue) => issue.id.startsWith("source-anchor-")),
+    ).toBe(false);
   });
 
   it("抽取成功一组后立即交出缓存，后续失败仍留下这一组", async () => {

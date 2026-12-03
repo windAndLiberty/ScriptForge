@@ -1033,6 +1033,7 @@ Dialogue and action must add meaningful information. Never pad length with repea
     trustedResult.quality.gate = applySourceAnchorGate(
       trustedResult.quality.gate,
       trustedResult.episodes,
+      { exemptEpisodeNumbers: frozenEpisodes.map((episode) => episode.number) },
     );
     if (trustedResult.quality.gate?.status === "needs_review") {
       trustedResult.quality.passed = false;
