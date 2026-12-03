@@ -68,6 +68,7 @@ import {
   generateModelCharacterNames,
   runOnlinePipeline,
 } from "./pipeline/online";
+import type { AnalysisCache, RunLedger } from "./pipeline/runLedger";
 import {
   sanitizeAdaptationResult,
   sanitizeCharacters,
@@ -621,7 +622,10 @@ export default function App() {
       setError("");
       setRunning(true);
       setActiveTab("outline");
-      let result: AdaptationResult;
+      let result: AdaptationResult & {
+        runLedger?: RunLedger;
+        analysisCache?: AnalysisCache;
+      };
       if (useOnline) {
         if (
           !window.desktopAPI ||
@@ -629,16 +633,56 @@ export default function App() {
         ) {
           throw new Error(t("请先完成双模型配置"));
         }
+        let analysisCache: { entries: Record<string, unknown> } = { entries: {} };
+        try {
+          analysisCache = await window.desktopAPI.readProjectJson({
+            projectId: project.id,
+            relativePath: "cache/chapter-analysis.json",
+          });
+        } catch {
+          analysisCache = { entries: {} };
+        }
         result = await runOnlinePipeline({
           document: project.document,
           characters: project.characters,
           options: project.options,
           promptAssets,
+          analysisModelName: settings?.flashModel || settings?.model || "",
+          analysisCache,
           callStructured: (payload) => window.desktopAPI!.callStructured(payload),
+          confirmEstimate: (estimate) =>
+            window.confirm(
+              t(
+                "预计最多 {{count}} 次请求。{{label}}。费用付给所填供应商，不是剧擎售价。",
+                { count: estimate.requestCount, label: estimate.label },
+              ),
+            ),
+          onEpisodeCandidate: (episode) => {
+            void window.desktopAPI?.writeProjectJson({
+              projectId: project.id,
+              category: "runs/candidates",
+              itemId: `episode-${episode.number}`,
+              value: { status: "candidate", episode },
+            });
+          },
           onCharacters: (characters) =>
             setProject((current) => ({ ...current, characters })),
           onPhase: onPipelinePhase,
         });
+        if (result.runLedger && result.analysisCache) {
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: `runs/${result.runLedger.id}`,
+            itemId: "ledger",
+            value: result.runLedger,
+          });
+          await window.desktopAPI.writeProjectJson({
+            projectId: project.id,
+            category: "cache",
+            itemId: "chapter-analysis",
+            value: result.analysisCache,
+          });
+        }
       } else {
         const offlineCharacters = resolveModelCharacterNames(
           project.characters,

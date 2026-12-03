@@ -1,0 +1,13 @@
+{
+  "version": "storyboard-v1",
+  "episodes": [
+    {
+      "episodeNumber": 1,
+      "title": "缺角",
+      "shots": [
+        { "number": 1, "durationSeconds": 24, "title": "推门" },
+        { "number": 2, "durationSeconds": 36, "title": "验印" }
+      ]
+    }
+  ]
+}

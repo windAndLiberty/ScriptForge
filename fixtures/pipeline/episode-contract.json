@@ -1,0 +1,9 @@
+{
+  "number": 1,
+  "dominantConflict": "林昭以缺角旧印反驳陈叔的冒名指控",
+  "newInformation": ["陈叔袖中的印四角完整"],
+  "visualHook": "印泥按上祠堂石案",
+  "transitionFromPrevious": "首集从林昭推开祠堂门开始",
+  "entryState": "林昭被当成外人拦在门槛外",
+  "exitState": "陈叔必须解释完整印角"
+}

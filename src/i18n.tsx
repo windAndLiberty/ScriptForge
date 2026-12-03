@@ -315,6 +315,8 @@ const english: Record<string, string> = {
   "请先配置主模型和 Flash 轻量模型":
     "Configure both the primary and Flash models first",
   "请先完成双模型配置": "Complete the two-model setup first",
+  "预计最多 {{count}} 次请求。{{label}}。费用付给所填供应商，不是剧擎售价。":
+    "Up to {{count}} requests. {{label}}. This cost is paid to the provider you entered, not to ScriptForge.",
   "正在抽取故事事实、冲突和情绪爆点":
     "Extracting story facts, conflicts, and emotional beats",
   "正在应用人物改名表并检查重名":

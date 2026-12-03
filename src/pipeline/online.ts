@@ -18,6 +18,17 @@ import {
 import { groupChapters } from "./ingest";
 import { renderEpisode } from "./offline";
 import {
+  analysisCacheKey,
+  emptyAnalysisCache,
+  estimateOnlineRequests,
+  readAnalysisCache,
+  RunCancelledError,
+  sha256Hex,
+  writeAnalysisCache,
+  type AnalysisCache,
+  type RunLedger,
+} from "./runLedger";
+import {
   promptContent,
   type PromptAsset,
 } from "../promptAssets";
@@ -431,25 +442,76 @@ ${JSON.stringify(compactContexts)}
   );
 }
 
+export { RunCancelledError } from "./runLedger";
+
 export async function runOnlinePipeline(params: {
   document: NovelDocument;
   characters: CharacterProfile[];
   options: AdaptationOptions;
   promptAssets?: PromptAsset[];
+  analysisModelName?: string;
+  analysisCache?: AnalysisCache;
   callStructured: StructuredCaller;
+  confirmEstimate?: (estimate: {
+    requestCount: number;
+    label: string;
+  }) => Promise<boolean> | boolean;
   onCharacters?: (characters: CharacterProfile[]) => void;
+  onEpisodeCandidate?: (episode: Episode) => void;
   onPhase?: (phase: PipelinePhase, detail: string, progress: number) => void;
-}): Promise<AdaptationResult> {
+}): Promise<AdaptationResult & { runLedger: RunLedger; analysisCache: AnalysisCache }> {
   const {
     document,
     characters,
     options,
     promptAssets,
     callStructured,
+    confirmEstimate,
     onCharacters,
+    onEpisodeCandidate,
     onPhase,
   } = params;
   const baseInstructions = promptContent(promptAssets, "base");
+  const analysisPrompt = `${baseInstructions}\n${promptContent(promptAssets, "analysis")}`;
+  const promptVersion = await sha256Hex(analysisPrompt);
+  const analysisModelName = params.analysisModelName ?? "";
+  const analysisGroups = groupChapters(
+    document.chapters,
+    Math.ceil(document.chapters.length / 2),
+  );
+  const groupInputs = analysisGroups.map((group) =>
+    group
+      .map(
+        (chapter) =>
+          `[${chapter.id}｜第${chapter.index}章 ${chapter.title}]\n${chapter.content.slice(0, 16000)}`,
+      )
+      .join("\n\n"),
+  );
+  let analysisCache = params.analysisCache ?? emptyAnalysisCache();
+  const cacheKeys = await Promise.all(
+    groupInputs.map((input) =>
+      analysisCacheKey({
+        input,
+        promptVersion,
+        modelName: analysisModelName,
+      }),
+    ),
+  );
+  const uncachedChapterGroups = cacheKeys.filter(
+    (key) => readAnalysisCache(analysisCache, key) === undefined,
+  ).length;
+  const estimate = estimateOnlineRequests({
+    chapterGroupCount: analysisGroups.length,
+    uncachedChapterGroups,
+    episodeCount: options.episodeCount,
+  });
+  if (confirmEstimate && !(await confirmEstimate(estimate))) {
+    throw new RunCancelledError();
+  }
+  const runLedger: RunLedger = {
+    id: `run-${Date.now()}`,
+    entries: [],
+  };
   let resolvedCharacters = characters;
   if (
     characters.some(
@@ -470,30 +532,50 @@ export async function runOnlinePipeline(params: {
     onCharacters?.(resolvedCharacters);
   }
   assertValidRenameMap(resolvedCharacters);
-  const analysisGroups = groupChapters(document.chapters, Math.ceil(document.chapters.length / 2));
   const analyses: ChapterAnalysis[] = [];
 
   onPhase?.("analysis", "正在逐组抽取故事事实与情绪节点", 12);
   for (let index = 0; index < analysisGroups.length; index += 1) {
-    const group = analysisGroups[index];
-    const input = group
-      .map(
-        (chapter) =>
-          `[${chapter.id}｜第${chapter.index}章 ${chapter.title}]\n${chapter.content.slice(0, 16000)}`,
-      )
-      .join("\n\n");
-    analyses.push(
-      await callModelStage<ChapterAnalysis>(
+    const input = groupInputs[index];
+    const key = cacheKeys[index];
+    const cached = readAnalysisCache<ChapterAnalysis>(analysisCache, key);
+    const started = Date.now();
+    if (cached) {
+      analyses.push(cached);
+      runLedger.entries.push({
+        stage: "extract",
+        inputHash: key,
+        promptVersion,
+        modelName: analysisModelName,
+        requestCount: 0,
+        outputTokens: null,
+        durationMs: Date.now() - started,
+        cacheHit: true,
+      });
+    } else {
+      const analysis = await callModelStage<ChapterAnalysis>(
         callStructured,
         "chapter_analysis",
         {
-        instructions: `${baseInstructions}\n${promptContent(promptAssets, "analysis")}`,
-        input,
-        name: "chapter_analysis",
-        schema: chapterAnalysisSchema,
+          instructions: analysisPrompt,
+          input,
+          name: "chapter_analysis",
+          schema: chapterAnalysisSchema,
         },
-      ),
-    );
+      );
+      analysisCache = writeAnalysisCache(analysisCache, key, analysis);
+      analyses.push(analysis);
+      runLedger.entries.push({
+        stage: "extract",
+        inputHash: key,
+        promptVersion,
+        modelName: analysisModelName,
+        requestCount: 1,
+        outputTokens: null,
+        durationMs: Date.now() - started,
+        cacheHit: false,
+      });
+    }
     onPhase?.(
       "analysis",
       `已分析 ${Math.min((index + 1) * 2, document.chapters.length)} / ${document.chapters.length} 章`,
@@ -775,6 +857,7 @@ Dialogue and action must add meaningful information. Never pad length with repea
     };
     episode.content = renderEpisode(episode, options.durationSeconds);
     episodes.push(episode);
+    onEpisodeCandidate?.(structuredClone(episode));
     onPhase?.(
       "drafting",
       `已完成 ${index + 1} / ${outlines.length} 集`,
@@ -801,5 +884,7 @@ Dialogue and action must add meaningful information. Never pad length with repea
     quality: trustedResult.quality,
     generatedAt: new Date().toISOString(),
     mode: "online",
+    runLedger,
+    analysisCache,
   };
 }

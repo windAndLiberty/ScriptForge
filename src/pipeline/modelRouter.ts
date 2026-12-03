@@ -17,7 +17,10 @@ export type ModelStage =
   | "book_analysis_structure"
   | "book_analysis_characters"
   | "book_analysis_commercial"
-  | "book_analysis_revision";
+  | "book_analysis_revision"
+  | "storyboard_planning"
+  | "creative_generation"
+  | "creative_audit";
 
 export type StructuredCaller = <T>(payload: {
   instructions: string;
@@ -45,6 +48,9 @@ const MODEL_POLICY: Record<ModelStage, ModelRoute> = {
   book_analysis_characters: "primary",
   book_analysis_commercial: "primary",
   book_analysis_revision: "primary",
+  storyboard_planning: "primary",
+  creative_generation: "primary",
+  creative_audit: "flash",
 };
 
 export function routeForStage(stage: ModelStage): ModelRoute {

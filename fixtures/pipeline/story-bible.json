@@ -1,0 +1,36 @@
+{
+  "premise": "林昭回村后发现族印被调换，必须在祠堂当面验印。",
+  "canonicalCharacters": [
+    {
+      "id": "character-lin",
+      "sourceNames": ["林小昭"],
+      "scriptName": "林昭",
+      "role": "归村人",
+      "relationships": ["与账房陈叔互相怀疑"],
+      "evidenceChapterIds": ["chapter-1"]
+    }
+  ],
+  "worldRules": [
+    {
+      "id": "rule-seal",
+      "subject": "族印",
+      "fact": "真印缺了一角",
+      "cause": "二十年前祠堂失火时磕掉",
+      "evidenceChapterIds": ["chapter-1"]
+    }
+  ],
+  "propThreads": [],
+  "timeline": [
+    {
+      "id": "event-1",
+      "order": 1,
+      "location": "祠堂",
+      "time": "午后",
+      "participants": ["林昭", "陈叔"],
+      "cause": "林昭回村",
+      "event": "当众要求验印",
+      "effect": "陈叔袖中的新印露出完整印角",
+      "evidenceChapterIds": ["chapter-1"]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "id": "episode-1",
+  "number": 1,
+  "title": "缺角",
+  "scenes": [
+    {
+      "id": "episode-1-scene-1",
+      "heading": "内景 祠堂 - 日",
+      "location": "祠堂",
+      "action": "林昭把缺角旧印按上石案。陈叔袖口滑出一枚四角完整的新印。",
+      "dialogue": [
+        { "speaker": "林昭", "text": "真印缺一角。" },
+        { "speaker": "陈叔", "text": "你从哪听来的？" }
+      ]
+    }
+  ]
+}
